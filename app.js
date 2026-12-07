@@ -1,0 +1,193 @@
+// app.js — カメラ、ガイド、タイマー撮影、切り分け、結果の表示。計算は neck.mjs。
+import { guideShape, searchRegion, cropPlan, maskReader, backContour, analyzeNeck, resultTexts } from "./neck.mjs";
+import { createSegmenter } from "./segment_setup.mjs";
+
+export const VERSION = "N1-1";
+const $ = (id) => document.getElementById(id);
+const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
+const photo = document.createElement("canvas"), pctx = photo.getContext("2d", { willReadFrequently: true });
+const crop = document.createElement("canvas"), cctx = crop.getContext("2d", { willReadFrequently: true });
+// phase: live(映像)→ count(タイマー)→ busy(線を探す)→ result(結果)
+const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, countEnd: 0, lastBeep: 0, result: null, region: null };
+let audio = null;
+
+const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+const showStatus = () => setText("status", state.camera + " / " + state.segText);
+// 画面で選んだ向き → 写真の中の向き(前面カメラは、画面では左右反転して見せるので、逆になる)
+const mirrored = () => state.facingMode === "user";
+const imageFacing = () => { const f = $("facing").value; return mirrored() ? (f === "left" ? "right" : "left") : f; };
+
+// ---- カメラ ----
+async function startCamera() {
+  const token = ++state.camToken;
+  state.stream?.getTracks().forEach((t) => t.stop()); state.stream = null;
+  if (!navigator.mediaDevices?.getUserMedia) return cameraError({ name: "NotSupportedError" });
+  const slow = setTimeout(() => { state.camera = "カメラの許可の確認が出ていたら、「許可」を選んでください"; showStatus(); }, 6000);
+  try {
+    let stream;
+    const ask = (video) => navigator.mediaDevices.getUserMedia({ video, audio: false });
+    try { stream = await ask({ facingMode: state.facingMode, width: { ideal: 1280 }, height: { ideal: 720 } }); }
+    catch (e) { if (e.name !== "OverconstrainedError") throw e; stream = await ask({ facingMode: state.facingMode }); }
+    if (token !== state.camToken) { stream.getTracks().forEach((t) => t.stop()); return; }
+    state.stream = stream; video.srcObject = stream;
+    video.play().catch(() => {});
+    view.classList.toggle("mirror", mirrored()); overlay.classList.toggle("mirror", mirrored());
+  } catch (e) { cameraError(e); } finally { clearTimeout(slow); }
+}
+function cameraError(e) {
+  state.camera = { NotAllowedError: "カメラが許可されていません。アドレス欄のカメラの印から、許可してください", NotFoundError: "カメラが見つかりません", NotReadableError: "カメラが使えません。ほかのアプリがカメラを使っていないか確かめてください", NotSupportedError: "このブラウザーでは、カメラが使えません" }[e.name] || "カメラが使えません(" + e.name + ")";
+  showStatus(); setText("guide", state.camera);
+}
+async function loadSegmenter() {
+  try { state.segment = window.__SEG_FAKE__ || (await createSegmenter()); state.segText = "切り分けの部品の準備ができました"; }
+  catch (e) { console.error(e); state.segText = "切り分けの部品の準備に失敗しました"; }
+  showStatus();
+}
+
+// ---- 音(横を向くと画面が見えないので、残りの秒と、撮影を、音で知らせる) ----
+function beep(freq, sec) {
+  if (!audio) return;
+  const osc = audio.createOscillator(), gain = audio.createGain();
+  osc.frequency.value = freq; gain.gain.value = 0.2;
+  osc.connect(gain).connect(audio.destination);
+  osc.start(); osc.stop(audio.currentTime + sec);
+}
+
+// ---- ガイドを描く ----
+function drawGuide() {
+  const W = overlay.width, H = overlay.height, g = guideShape(W, H, imageFacing()), k = W / Math.max(1, overlay.clientWidth);
+  octx.clearRect(0, 0, W, H);
+  octx.strokeStyle = "rgba(255,255,255,0.8)"; octx.lineWidth = 2.5 * k; octx.setLineDash([10 * k, 8 * k]);
+  octx.beginPath(); octx.ellipse(g.head.x, g.head.y, g.head.rx, g.head.ry, 0, 0, 2 * Math.PI); octx.stroke();
+  for (const line of g.lines) { octx.beginPath(); line.forEach((p, i) => (i ? octx.lineTo(p.x, p.y) : octx.moveTo(p.x, p.y))); octx.stroke(); }
+  octx.setLineDash([]);
+}
+
+// ---- 撮った写真の上に、結果の線を描く ----
+function drawResult(ctx, r, k) {
+  if (!r?.points.length) return;
+  ctx.strokeStyle = r.ok ? "#3ddc84" : "#ff8a65"; ctx.lineWidth = 3 * k; ctx.beginPath();
+  r.points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.stroke();
+  const m = r.metrics;
+  if (!r.ok || !m) return;
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5 * k; ctx.setLineDash([6 * k, 5 * k]); ctx.beginPath(); ctx.moveTo(m.top.x, m.top.y); ctx.lineTo(m.bottom.x, m.bottom.y); ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 3 * k; ctx.beginPath(); ctx.moveTo(m.deepest.footX, m.deepest.footY); ctx.lineTo(m.deepest.x, m.deepest.y); ctx.stroke();
+  ctx.fillStyle = "#ffd54f"; ctx.beginPath(); ctx.arc(m.deepest.x, m.deepest.y, 4 * k, 0, 2 * Math.PI); ctx.fill();
+}
+
+// ---- 撮影と、線の取り出し ----
+function updateButtons() {
+  const p = state.phase;
+  $("shoot").hidden = p !== "live";
+  $("shoot").disabled = !state.segment || !video.videoWidth;
+  $("cancel").hidden = p !== "count";
+  $("again").hidden = p !== "result";
+  for (const id of ["facing", "timer", "flip"]) $(id).disabled = p !== "live";
+  $("result").hidden = p !== "result";
+  $("count").hidden = p !== "count";
+}
+function startShoot() {
+  if (state.phase !== "live" || !state.segment || !video.videoWidth) return;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!audio && Ctx) audio = new Ctx();
+  audio?.resume?.();
+  const sec = Number($("timer").value);
+  if (!sec) return capture();
+  state.phase = "count"; state.countEnd = performance.now() + sec * 1000; state.lastBeep = 0; updateButtons();
+}
+function capture() {
+  const W = video.videoWidth, H = video.videoHeight;
+  photo.width = W; photo.height = H; pctx.drawImage(video, 0, 0, W, H);
+  state.phase = "busy"; beep(1320, 0.3); updateButtons();
+  setText("guide", "撮れました。首の後ろの線を探しています");
+  vctx.drawImage(photo, 0, 0); octx.clearRect(0, 0, W, H);
+  setTimeout(analyze, 30);
+}
+function analyze() {
+  const W = photo.width, H = photo.height, facing = imageFacing();
+  const region = searchRegion(W, H, facing), plan = cropPlan(W, H);
+  let r;
+  try {
+    crop.width = plan.canvas.w; crop.height = plan.canvas.h;
+    cctx.fillStyle = "#000"; cctx.fillRect(0, 0, crop.width, crop.height);
+    cctx.drawImage(photo, plan.src.x, plan.src.y, plan.src.w, plan.src.h, plan.pad.x, plan.pad.y, plan.src.w, plan.src.h);
+    const mask = state.segment(crop);
+    const rgba = pctx.getImageData(0, 0, W, H).data, data = new Uint8ClampedArray(W * H);
+    for (let i = 0; i < data.length; i++) data[i] = 0.3 * rgba[i * 4] + 0.59 * rgba[i * 4 + 1] + 0.11 * rgba[i * 4 + 2];
+    const raw = mask ? backContour(maskReader(mask, plan, W, H, facing), region, W, H, { gray: { data, w: W, h: H }, maskStep: plan.canvas.w / mask.w + 2 }) : [];
+    r = analyzeNeck(raw, region, W, H, facing);
+  } catch (e) {
+    console.error(e);
+    r = { ok: false, reason: "few", found: 0, points: [], metrics: null };
+  }
+  state.result = r; state.region = region; state.phase = "result";
+  vctx.drawImage(photo, 0, 0);
+  octx.clearRect(0, 0, W, H);
+  drawResult(octx, r, W / Math.max(1, overlay.clientWidth));
+  const t = resultTexts(r);
+  setText("verdict", t.verdict); $("verdict").className = "verdict " + (r.ok ? "ok" : "ng");
+  setText("nDepth", t.depth); setText("nAt", t.at); setText("nTilt", t.tilt); setText("nFound", t.found);
+  setText("guide", r.ok ? "写真の上の緑の線が、首の後ろに沿っているか確かめてください" : "うまく取れませんでした。下の説明を見て、撮り直してください");
+  updateButtons();
+}
+function backToLive(why = "") {
+  state.phase = "live"; state.result = null; updateButtons();
+  if (why) setText("guide", why);
+}
+function savePhoto() {
+  if (state.phase !== "result") return;
+  const out = document.createElement("canvas");
+  out.width = photo.width; out.height = photo.height;
+  const ctx = out.getContext("2d");
+  ctx.drawImage(photo, 0, 0);
+  drawResult(ctx, state.result, photo.width / 600);
+  out.toBlob((blob) => {
+    if (!blob) return;
+    const a = document.createElement("a"), d = new Date(), p = (n) => String(n).padStart(2, "0");
+    a.href = URL.createObjectURL(blob);
+    a.download = "neck_" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "_" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + ".png";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }, "image/png");
+}
+
+// ---- 毎コマ ----
+function loop() {
+  requestAnimationFrame(loop);
+  const now = performance.now();
+  if (state.phase === "busy" || state.phase === "result") return;
+  const W = video.videoWidth, H = video.videoHeight;
+  if (!W || !H || video.readyState < 2) return;
+  if (view.width !== W || view.height !== H) {
+    view.width = overlay.width = W; view.height = overlay.height = H;
+    state.camera = "カメラが映っています(" + W + " × " + H + ")"; showStatus();
+  }
+  vctx.drawImage(video, 0, 0, W, H);
+  drawGuide();
+  updateButtons();
+  if (state.phase === "count") {
+    const left = Math.ceil((state.countEnd - now) / 1000);
+    if (left <= 0) return capture();
+    setText("count", String(left));
+    if (left !== state.lastBeep) { state.lastBeep = left; beep(left <= 3 ? 880 : 660, 0.12); }
+    setText("guide", "あと " + left + " 秒\nカメラに真横を向けて、じっとしてください");
+  } else setText("guide", state.segment ? "カメラに真横を向けて、点線の形に合わせてください" : "切り分けの部品を準備しています");
+}
+
+// ---- つなぎ ----
+$("shoot").addEventListener("click", startShoot);
+$("cancel").addEventListener("click", () => backToLive("中止しました"));
+$("again").addEventListener("click", () => backToLive());
+$("save").addEventListener("click", savePhoto);
+$("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; startCamera(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && state.phase === "count") backToLive("画面が隠れたので、中止しました"); });
+window.__neck = () => ({
+  phase: state.phase, ready: !!state.segment, facingMode: state.facingMode, imageFacing: imageFacing(),
+  result: state.result && JSON.parse(JSON.stringify(state.result)), region: state.region && { y0: state.region.y0, y1: state.region.y1, from: state.region.from, to: state.region.to },
+});
+$("version").textContent = "版: " + VERSION;
+showStatus(); updateButtons();
+requestAnimationFrame(loop);
+startCamera();
+loadSegmenter();

@@ -1,0 +1,30 @@
+:root { color-scheme: dark; --bg: #10141b; --panel: #1a212c; --line: #2c3746; --text: #e8edf4; --sub: #9aa8ba; --blue: #4da3ff; --ok: #3ddc84; --ng: #ff8a65; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 0 12px 24px; background: var(--bg); color: var(--text); font-family: "Yu Gothic UI", "Meiryo", system-ui, sans-serif; line-height: 1.6; }
+header, main, footer { max-width: 900px; margin: 0 auto; }
+h1 { font-size: 20px; margin: 14px 0 0; }
+.note, .tips, footer { color: var(--sub); font-size: 13px; }
+.note { margin: 4px 0 8px; }
+#guide { margin: 8px 0; padding: 10px 12px; min-height: 3.4em; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-size: 17px; font-weight: bold; white-space: pre-line; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
+.settings label { font-size: 14px; }
+select, button { font: inherit; font-size: 16px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+#shoot, #again { flex: 1; font-size: 18px; font-weight: bold; background: #1d5fa8; border-color: var(--blue); padding: 12px; }
+button { cursor: pointer; }
+button:disabled, select:disabled { opacity: 0.45; cursor: default; }
+[hidden] { display: none !important; }
+/* 映像は、板(#view)に描いて見せる(iPhone で、<video> の絵だけが小さく出る不具合を避ける)。<video> は、見えない小さな箱にして裏で動かす */
+.stagebox { text-align: center; }
+#stage { position: relative; display: inline-block; max-width: 100%; background: #000; border-radius: 8px; overflow: hidden; line-height: 0; }
+#view { display: block; max-width: 100%; max-height: 68vh; width: auto; height: auto; }
+#overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#video { position: absolute; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+#view.mirror, #overlay.mirror { transform: scaleX(-1); }
+#count { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 120px; font-weight: bold; line-height: 1; color: #fff; text-shadow: 0 0 12px #000; }
+.verdict { margin: 8px 0; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-weight: bold; }
+.verdict.ok { border-color: var(--ok); }
+.verdict.ng { border-color: var(--ng); color: var(--ng); }
+dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; font-size: 14px; }
+dt { color: var(--sub); }
+dd { margin: 0; font-weight: bold; text-align: right; font-size: 17px; }
+.tips { padding-left: 20px; }

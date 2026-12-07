@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>首の横からの撮影(試作)</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>首の横からの撮影(試作 Step 1)</h1>
+    <p class="note">横向きの写真から、首の後ろの輪郭の線を自動で取り出して、曲がりを数字にする試作です。首の骨の並びは分かりません。医療の判定ではありません。写真は送信しません。「保存」を押さない限り、保存もしません。</p>
+  </header>
+  <main>
+    <p id="guide" aria-live="polite">カメラを準備しています</p>
+    <div class="row">
+      <button id="shoot" type="button" disabled>撮影する</button>
+      <button id="cancel" type="button" hidden>中止</button>
+      <button id="again" type="button" hidden>撮り直す</button>
+    </div>
+    <div class="row settings">
+      <label for="facing">画面の中の顔の向き</label>
+      <select id="facing">
+        <option value="left">← 左向き</option>
+        <option value="right">右向き →</option>
+      </select>
+      <label for="timer">タイマー</label>
+      <select id="timer">
+        <option value="0">なし</option>
+        <option value="3">3 秒</option>
+        <option value="5" selected>5 秒</option>
+        <option value="10">10 秒</option>
+      </select>
+      <button id="flip" type="button" class="sub">カメラを切り替える</button>
+    </div>
+    <div class="stagebox">
+      <div id="stage">
+        <video id="video" autoplay playsinline muted></video>
+        <canvas id="view"></canvas>
+        <canvas id="overlay"></canvas>
+        <div id="count" hidden></div>
+      </div>
+    </div>
+    <p id="status" class="note">カメラを準備しています</p>
+    <section id="result" hidden>
+      <p id="verdict" class="verdict">撮影していません</p>
+      <dl>
+        <dt>首の後ろの線の曲がり(上下の端を結んだ直線からの深さ。直線の長さに対する割合)</dt><dd id="nDepth">—</dd>
+        <dt>いちばん曲がっている高さ</dt><dd id="nAt">—</dd>
+        <dt>線の傾き(+ は、上が前に出ている)</dt><dd id="nTilt">—</dd>
+        <dt>線が取れた割合</dt><dd id="nFound">—</dd>
+      </dl>
+      <p class="note">緑の線が取り出した首の後ろの線、白の点線が上下の端を結んだ直線、黄色がいちばん深い所です。</p>
+      <button id="save" type="button" class="sub">写真を保存する(線入り。顔が写ります)</button>
+    </section>
+    <ul class="tips">
+      <li>カメラに<b>真横</b>を向け、点線の形に頭と首を合わせます。背すじは、いつもの姿勢のままにします。</li>
+      <li><b>髪は首にかからないようにまとめ</b>、えりの低い服にします。背景は、無地で、髪や服と違う色がよく取れます。</li>
+      <li>横を向くと画面が見えないので、タイマーを使います。残りの秒は音でも知らせます。だれかに背面カメラで撮ってもらうと、合わせやすくなります。</li>
+      <li>数字は、ガイドとの合わせ方や姿勢で変わります。比べる時は、同じ条件で撮ってください。</li>
+    </ul>
+  </main>
+  <footer><span id="version"></span></footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
