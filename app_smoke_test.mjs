@@ -90,7 +90,7 @@ try {
       const d = g.getImageData(0, 0, w, h).data, data = new Float32Array(w * h); for (let i = 0; i < data.length; i++) data[i] = d[i * 4] < 120 ? 1 : 0; return { data, w, h };
     };
     if (location.search.includes("seg=fake")) window.__FACE_FAKE__ = { detectForVideo() {
-      const t = new URLSearchParams(location.search).get("face");
+      const t = window.__turn !== undefined ? window.__turn : new URLSearchParams(location.search).get("face");
       if (t === null) return { faceLandmarks: [] };
       const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.4 })); lm[234] = { x: 0.4, y: 0.4 }; lm[454] = { x: 0.6, y: 0.4 }; lm[1] = { x: 0.5 - 0.1 * Number(t), y: 0.4 };
       return { faceLandmarks: [lm] };
@@ -103,7 +103,8 @@ try {
   const click = (id) => ev(`document.getElementById("${id}").click(); true`);
   const set = (id, v) => ev(`document.getElementById("${id}").value = "${v}"; true`);
   const hidden = (id) => ev(`document.getElementById("${id}").hidden`);
-  const load = async (query = "") => { await send("Page.navigate", { url: BASE + query }); await sleep(200); await waitFor(`document.readyState === "complete" && !!window.__neck`, "読み込み").catch((e) => { throw new Error(e.message + (pageErrors.length ? " | 画面のエラー: " + pageErrors.join(" | ") : "")); }); };
+  // 自動撮影は、指定がなければ切って試す(自動撮影の試験は E で、auto= を付けて行う)
+  const load = async (query = "") => { if (!query.includes("auto=")) query += (query ? "&" : "?") + "auto=0"; await send("Page.navigate", { url: BASE + query }); await sleep(200); await waitFor(`document.readyState === "complete" && !!window.__neck`, "読み込み").catch((e) => { throw new Error(e.message + (pageErrors.length ? " | 画面のエラー: " + pageErrors.join(" | ") : "")); }); };
   const ready = () => waitFor(`window.__neck().ready && document.getElementById("video").videoWidth > 0 && !document.getElementById("shoot").disabled`, "準備", 60000);
   const shoot = async (timer = "0") => { await set("timer", timer); await click("shoot"); await waitFor(`window.__neck().phase === "result"`, "結果", 40000); };
   const pixels = (want) => ev(`(() => { const c = document.getElementById("overlay"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && Math.abs(d[i] - ${want[0]}) < 30 && Math.abs(d[i + 1] - ${want[1]}) < 30 && Math.abs(d[i + 2] - ${want[2]}) < 30) n++; return n; })()`);
@@ -191,7 +192,7 @@ try {
   const d1 = await st();
   check("D1 横向きの絵(鼻つき)は、4項目とも ✓。写真の中では左向き。前面カメラ(鏡)なので「画面で右向き」と出る。案内も「横顔になっています」", d1.profile.ok && d1.profile.facing === "left" && d1.autoFacing === "left" && d1.profile.checks.every((c) => c.ok) && (await text("#judge")) === "横顔の判定: OK(画面で右向き)" && /横顔になっています/.test(await text("#guide")) && (await ev(`document.querySelectorAll("#checks li.ok").length`)) === 4, JSON.stringify(d1.profile) + await text("#judge"));
   check("D2 判定が OK の時は、ガイドの点線が緑になる", (await pixels([61, 220, 132])) > 500, String(await pixels([61, 220, 132])));
-  check("D3 判定が OK でも、勝手には撮らない(今は判定だけ)", d1.phase === "live" && d1.result === null);
+  check("D3 自動撮影を切っていれば、判定が OK でも、勝手には撮らない", d1.phase === "live" && d1.result === null);
   await shoot("0");
   const d4 = (await st()).result;
   check("D4 「自動」で撮ると、写真から向きが決まり、首の後ろ(写真の右側)の線が取れる。結果に「画面で右向き(自動)」と出る", d4.ok && d4.facing === "left" && d4.points.every((q) => q.x > 640) && Math.abs(d4.metrics.depthPct - 11.1) < 3 && (await text("#nFacing")) === "画面で右向き(自動)" && (await hidden("judgeBox")), JSON.stringify(d4.metrics && d4.metrics.depthPct) + await text("#nFacing"));
@@ -218,6 +219,46 @@ try {
   const real2 = (await st()).profile;
   check("D9 本物の部品でも、正面の形の絵は「まだ」", !real2.ok, JSON.stringify(real2));
   console.log("   (参考: 本物の部品 横=" + real1.checks.map((c) => c.value).join(" | ") + " / 正面=" + real2.checks.map((c) => c.value).join(" | ") + ")");
+
+  // ---- E. 自動撮影 ----
+  // 最初に OK になった時刻と、撮れた時刻を、画面の中で記録する
+  const watch = () => ev(`(() => { window.__t = { ok: 0, shot: 0, shots: 0 }; let prev = ""; clearInterval(window.__w); window.__w = setInterval(() => { const n = window.__neck(); if (n.profile?.ok && !window.__t.ok) window.__t.ok = performance.now(); if (n.phase === "result" && prev !== "result") { window.__t.shot = performance.now(); window.__t.shots++; } prev = n.phase; }, 20); return true; })()`);
+  await load("?gum=neck&seg=fake&nose=1&face=0.1&auto=default");
+  await ready(); await judged(`true`, "準備(自動撮影)"); await sleep(1500);
+  check("E1 はじめは「自動で撮る」にチェックが付いている。OK でない間は、撮らない", (await ev(`document.getElementById("auto").checked`)) && (await st()).phase === "live");
+  await watch();
+  await ev(`window.__turn = null; true`);   // 横を向いた(OK になる)
+  await waitFor(`window.__neck().phase === "result"`, "自動で撮れる", 8000);
+  const e2 = await ev(`window.__t`), er = (await st()).result;
+  check("E2 OK が約 1秒続くと、自動で撮れる(0.9〜1.8秒)。首の後ろの線も取れる", e2.ok > 0 && e2.shot - e2.ok >= 900 && e2.shot - e2.ok < 1800 && er.ok && er.facing === "left", JSON.stringify([e2.shot - e2.ok, er.ok]));
+  await sleep(2000);
+  check("E3 撮った後は、結果の画面のまま(続けて撮らない)", (await ev(`window.__t.shots`)) === 1 && (await st()).phase === "result");
+  await watch();
+  await click("again");
+  await waitFor(`window.__neck().phase === "result"`, "撮り直しの後も自動", 8000);
+  const e4 = await ev(`window.__t`);
+  check("E4 「撮り直す」の後も、すぐには撮らず、また 1秒続いてから撮る", e4.shot - e4.ok >= 900, String(e4.shot - e4.ok));
+  await ev(`window.__turn = 0.1; true`);
+  await click("again"); await sleep(600);
+  await watch();
+  await ev(`window.__flick = setInterval(() => { window.__turn = window.__turn === null ? 0.1 : null; }, 600); true`);
+  await sleep(4000);
+  check("E5 OK が 1秒続かない(0.6秒ごとに途切れる)と、撮らない", (await st()).phase === "live" && (await ev(`window.__t.ok > 0 && window.__t.shots === 0`)));
+  await ev(`clearInterval(window.__flick); window.__turn = 0.1; true`);
+  await sleep(500);
+  await set("timer", "3"); await click("shoot");
+  await watch(); const tStart = Date.now();
+  await ev(`window.__turn = null; true`);
+  await waitFor(`window.__neck().phase === "result"`, "タイマーで撮れる", 8000);
+  check("E6 タイマーで撮っている間は、OK が続いても先に撮らず、タイマーの時刻に撮る", Date.now() - tStart >= 2500, String(Date.now() - tStart));
+  await load("?gum=neck&seg=fake&nose=1&auto=default");
+  await ready();
+  await ev(`document.getElementById("auto").click(); true`);
+  await judged(`window.__neck().profile.ok`, "OK(自動を切る)"); await sleep(2000);
+  check("E7 チェックを外すと、OK が続いても撮らない", (await st()).phase === "live" && !(await ev(`document.getElementById("auto").checked`)));
+  await load("?gum=neck&seg=fake&front=1&auto=default");
+  await ready(); await judged(`true`, "正面(自動)"); await sleep(2500);
+  check("E8 正面の絵では、自動で撮らない", (await st()).phase === "live");
 
   await load("?gum=deny&seg=fake");
   await waitFor(`/許可されていません/.test(document.getElementById("status").textContent)`, "許可なしの文");

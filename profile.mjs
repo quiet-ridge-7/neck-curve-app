@@ -101,3 +101,14 @@ export function judgeFromMask(mask, W, H, turn, faceReady = true) {
   const f = mask ? profileFeatures(silhouette(maskReader(mask, plan, W, H, "left"), plan, W, H), Math.min(W, H)) : null;
   return { ...judgeProfile(f, turn, faceReady), features: f };
 }
+
+// ---- 自動撮影: 横顔の判定の OK が、途切れずに続いたら撮る ----
+export const AUTO = { holdMs: 1000 };
+
+// 判定のたびに呼ぶ。hold: 前の結果(なければ null)。OK でない判定や、向きが変わった時は、数え直し。
+//   戻り値: null、または { since, facing, held(続いた ms), fire(撮る) }
+export function stepHold(hold, judgement, now, opt = AUTO) {
+  if (!judgement?.ok) return null;
+  const since = hold && hold.facing === judgement.facing ? hold.since : now;
+  return { since, facing: judgement.facing, held: now - since, fire: now - since >= opt.holdMs };
+}

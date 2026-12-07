@@ -1,17 +1,17 @@
 // app.js — カメラ、ガイド、タイマー撮影、切り分け、結果の表示。計算は neck.mjs。
 import { guideShape, searchRegion, cropPlan, maskReader, backContour, analyzeNeck, resultTexts } from "./neck.mjs";
 import { createSegmenter } from "./segment_setup.mjs";
-import { judgeFromMask, faceTurn } from "./profile.mjs";
+import { judgeFromMask, faceTurn, stepHold, AUTO } from "./profile.mjs";
 import { createFaceLandmarker } from "./face_setup.mjs";
 
-export const VERSION = "N1-2";
+export const VERSION = "N1-3";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
 const photo = document.createElement("canvas"), pctx = photo.getContext("2d", { willReadFrequently: true });
 const crop = document.createElement("canvas"), cctx = crop.getContext("2d", { willReadFrequently: true });
 // phase: live(映像)→ count(タイマー)→ busy(線を探す)→ result(結果)
-const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, countEnd: 0, lastBeep: 0, result: null, region: null, face: null, profile: null, autoFacing: null, judgeAt: 0 };
+const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, countEnd: 0, lastBeep: 0, result: null, region: null, face: null, profile: null, autoFacing: null, judgeAt: 0, hold: null };
 let audio = null;
 
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -71,11 +71,17 @@ function judgeNow(now, W, H) {
     state.profile = judgeFromMask(mask, W, H, turn, !!state.face);
     if (state.profile.facing) state.autoFacing = state.profile.facing;
   } catch (e) { console.error(e); state.profile = null; }
+  // 自動撮影: 映像を見ている時だけ(タイマー中は、タイマーに任せる)。OK が 1秒続いたら撮る
+  const before = state.hold;
+  state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now) : null;
+  if (state.hold && !before) beep(660, 0.1);   // 数え始めの合図
   showChecks();
+  if (state.hold?.fire) { state.hold = null; capture(); }
 }
 function showChecks() {
   const p = state.profile;
-  setText("judge", !p ? "横顔の判定: —" : p.ok ? "横顔の判定: OK(" + (toScreen(p.facing) === "left" ? "画面で左向き" : "画面で右向き") + ")" : "横顔の判定: まだ");
+  const left = state.hold ? " そのまま " + Math.max(0, (AUTO.holdMs - state.hold.held) / 1000).toFixed(1) + " 秒" : "";
+  setText("judge", !p ? "横顔の判定: —" : p.ok ? "横顔の判定: OK(" + (toScreen(p.facing) === "left" ? "画面で左向き" : "画面で右向き") + ")" + left : "横顔の判定: まだ");
   $("judge").className = "judge" + (p?.ok ? " ok" : "");
   const list = $("checks");
   (p?.checks || []).forEach((c, i) => {
@@ -94,6 +100,13 @@ function beep(freq, sec) {
   osc.frequency.value = freq; gain.gain.value = 0.2;
   osc.connect(gain).connect(audio.destination);
   osc.start(); osc.stop(audio.currentTime + sec);
+}
+
+// 音の準備は、画面を一度さわった時にする(さわる前は、ブラウザーが音を止めるため)
+function readyAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!audio && Ctx) audio = new Ctx();
+  audio?.resume?.();
 }
 
 // ---- ガイドを描く ----
@@ -126,16 +139,14 @@ function updateButtons() {
   $("shoot").disabled = !state.segment || !video.videoWidth;
   $("cancel").hidden = p !== "count";
   $("again").hidden = p !== "result";
-  for (const id of ["facing", "timer", "flip"]) $(id).disabled = p !== "live";
+  for (const id of ["facing", "timer", "flip", "auto"]) $(id).disabled = p !== "live";
   $("result").hidden = p !== "result";
   $("judgeBox").hidden = p !== "live" && p !== "count";
   $("count").hidden = p !== "count";
 }
 function startShoot() {
   if (state.phase !== "live" || !state.segment || !video.videoWidth) return;
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  if (!audio && Ctx) audio = new Ctx();
-  audio?.resume?.();
+  readyAudio();
   const sec = Number($("timer").value);
   if (!sec) return capture();
   state.phase = "count"; state.countEnd = performance.now() + sec * 1000; state.lastBeep = 0; updateButtons();
@@ -179,7 +190,7 @@ function analyze() {
   updateButtons();
 }
 function backToLive(why = "") {
-  state.phase = "live"; state.result = null; state.profile = null; showChecks(); updateButtons();
+  state.phase = "live"; state.result = null; state.profile = null; state.hold = null; showChecks(); updateButtons();
   if (why) setText("guide", why);
 }
 function savePhoto() {
@@ -212,6 +223,7 @@ function loop() {
   }
   vctx.drawImage(video, 0, 0, W, H);
   if (state.segment && now - state.judgeAt >= JUDGE_MS) judgeNow(now, W, H);
+  if (state.phase === "busy") return;   // 自動で撮った時は、写真の上に映像やガイドを描かない
   drawGuide();
   updateButtons();
   if (state.phase === "count") {
@@ -220,15 +232,18 @@ function loop() {
     setText("count", String(left));
     if (left !== state.lastBeep) { state.lastBeep = left; beep(left <= 3 ? 880 : 660, 0.12); }
     setText("guide", "あと " + left + " 秒\n" + (state.profile?.ok ? "横顔になっています。じっとしてください" : state.profile?.message || "カメラに真横を向けてください"));
-  } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : state.profile?.ok ? "横顔になっています。「撮影する」を押してください" : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
+  } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : state.profile?.ok ? ($("auto").checked ? "横顔になっています。そのまま動かないでください(自動で撮ります)" : "横顔になっています。「撮影する」を押してください") : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
 }
 
 // ---- つなぎ ----
 $("shoot").addEventListener("click", startShoot);
+$("auto").checked = new URLSearchParams(location.search).get("auto") !== "0";   // ?auto=0 は、自動撮影を切って始める
+$("auto").addEventListener("change", () => { state.hold = null; showChecks(); });
+document.addEventListener("pointerdown", readyAudio);
 $("cancel").addEventListener("click", () => backToLive("中止しました"));
 $("again").addEventListener("click", () => backToLive());
 $("save").addEventListener("click", savePhoto);
-$("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; state.autoFacing = null; state.profile = null; showChecks(); startCamera(); });
+$("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; state.autoFacing = null; state.profile = null; state.hold = null; showChecks(); startCamera(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && state.phase === "count") backToLive("画面が隠れたので、中止しました"); });
 window.__neck = () => ({
   phase: state.phase, ready: !!state.segment, faceReady: !!state.face, autoFacing: state.autoFacing,

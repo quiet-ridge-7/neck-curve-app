@@ -1,5 +1,5 @@
 // profile_test.mjs — 横顔の判定の試験(作り物の形。本物の顔は使わない)。  実行: node profile_test.mjs
-import { PROFILE, silhouette, profileFeatures, faceTurn, judgeProfile, judgeFromMask } from "./profile.mjs";
+import { PROFILE, silhouette, profileFeatures, faceTurn, judgeProfile, judgeFromMask, AUTO, stepHold } from "./profile.mjs";
 import { cropPlan } from "./neck.mjs";
 
 const failures = [];
@@ -54,6 +54,14 @@ for (const [W, H] of [[1280, 720], [720, 1280], [640, 480]]) {
   check("P9 輪郭が短すぎる時は、特徴を出さない", profileFeatures({ rows: [], step: 3 }, 720) === null && judgeProfile(null, null).ok === false && PROFILE.faceTurn === 0.7);
   const p = person("side"), s = silhouette((x, y) => { const pl = cropPlan(p.W, p.H); const u = (x - pl.src.x + pl.pad.x) / pl.canvas.w, v = (y - pl.src.y) / pl.canvas.h; return x < pl.src.x || x >= pl.src.x + pl.src.w ? null : p.mask.data[Math.min(143, Math.floor(v * 144)) * 256 + Math.floor(u * 256)]; }, cropPlan(p.W, p.H), p.W, p.H);
   check("P10 輪郭は、頭の上(画面の高さの約 14%)から、下の端まで続く", s.rows.length > 100 && Math.abs(s.rows[0].y - 101) < 12 && s.rows[s.rows.length - 1].y > 700, JSON.stringify([s.rows.length, s.rows[0], s.rows[s.rows.length - 1]]));
+}
+// ---- 自動撮影の数え方 ----
+{
+  const ok = { ok: true, facing: "left" }, ng = { ok: false, facing: null };
+  const run = (list) => list.reduce((h, [t, j]) => stepHold(h, j, t), null);
+  check("A1 OK が 1秒続くと撮る(0.2秒ごとの判定で、5回目まではまだ、6回目で撮る)", AUTO.holdMs === 1000 && !run([[0, ok], [200, ok], [400, ok], [600, ok], [800, ok]]).fire && run([[0, ok], [200, ok], [400, ok], [600, ok], [800, ok], [1000, ok]]).fire);
+  check("A2 途中で1回でも OK でないと、数え直し", !run([[0, ok], [400, ok], [600, ng], [800, ok], [1600, ok]]).fire && run([[0, ok], [600, ng], [800, ok], [1800, ok]]).fire && run([[0, ok], [200, ng]]) === null);
+  check("A3 向きが変わると、数え直し", !run([[0, ok], [800, { ok: true, facing: "right" }], [1200, { ok: true, facing: "right" }]]).fire && stepHold(null, null, 0) === null);
 }
 console.log(failures.length ? "\n失敗: " + failures.length : "\nすべて OK");
 process.exit(failures.length ? 1 : 0);

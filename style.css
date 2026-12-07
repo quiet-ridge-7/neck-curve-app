@@ -8,6 +8,7 @@ h1 { font-size: 20px; margin: 14px 0 0; }
 #guide { margin: 8px 0; padding: 10px 12px; min-height: 3.4em; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-size: 17px; font-weight: bold; white-space: pre-line; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; }
 .settings label { font-size: 14px; }
+.check { display: flex; align-items: center; gap: 6px; }
 select, button { font: inherit; font-size: 16px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
 #shoot, #again { flex: 1; font-size: 18px; font-weight: bold; background: #1d5fa8; border-color: var(--blue); padding: 12px; }
 button { cursor: pointer; }
