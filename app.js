@@ -1,21 +1,27 @@
 // app.js — カメラ、ガイド、タイマー撮影、切り分け、結果の表示。計算は neck.mjs。
 import { guideShape, searchRegion, cropPlan, maskReader, backContour, analyzeNeck, resultTexts } from "./neck.mjs";
 import { createSegmenter } from "./segment_setup.mjs";
+import { judgeFromMask, faceTurn } from "./profile.mjs";
+import { createFaceLandmarker } from "./face_setup.mjs";
 
-export const VERSION = "N1-1";
+export const VERSION = "N1-2";
+const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
 const photo = document.createElement("canvas"), pctx = photo.getContext("2d", { willReadFrequently: true });
 const crop = document.createElement("canvas"), cctx = crop.getContext("2d", { willReadFrequently: true });
 // phase: live(映像)→ count(タイマー)→ busy(線を探す)→ result(結果)
-const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, countEnd: 0, lastBeep: 0, result: null, region: null };
+const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, countEnd: 0, lastBeep: 0, result: null, region: null, face: null, profile: null, autoFacing: null, judgeAt: 0 };
 let audio = null;
 
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
 const showStatus = () => setText("status", state.camera + " / " + state.segText);
 // 画面で選んだ向き → 写真の中の向き(前面カメラは、画面では左右反転して見せるので、逆になる)
 const mirrored = () => state.facingMode === "user";
-const imageFacing = () => { const f = $("facing").value; return mirrored() ? (f === "left" ? "right" : "left") : f; };
+const flipSide = (f) => (f === "left" ? "right" : "left");
+const toScreen = (f) => (mirrored() ? flipSide(f) : f);   // 写真の向き ⇔ 画面の向き(同じ入れ替え)
+// 「自動」の時は、横顔の判定で分かった向き。まだ分からない時は、画面で左向きとする
+const imageFacing = () => { const f = $("facing").value; return f !== "auto" ? toScreen(f) : state.autoFacing || toScreen("left"); };
 
 // ---- カメラ ----
 async function startCamera() {
@@ -43,6 +49,43 @@ async function loadSegmenter() {
   catch (e) { console.error(e); state.segText = "切り分けの部品の準備に失敗しました"; }
   showStatus();
 }
+async function loadFace() {
+  try { state.face = window.__FACE_FAKE__ || (await createFaceLandmarker()); }
+  catch (e) { console.error(e); state.segText += " / 顔の部品の準備に失敗しました"; showStatus(); }
+}
+
+// ---- 横顔の判定(映像の間、0.2秒ごと) ----
+// 写真や映像から、切り分けに渡す画像を作って、切り分ける
+function maskOf(source, W, H) {
+  const plan = cropPlan(W, H);
+  if (crop.width !== plan.canvas.w || crop.height !== plan.canvas.h) { crop.width = plan.canvas.w; crop.height = plan.canvas.h; }
+  cctx.fillStyle = "#000"; cctx.fillRect(0, 0, crop.width, crop.height);
+  cctx.drawImage(source, plan.src.x, plan.src.y, plan.src.w, plan.src.h, plan.pad.x, plan.pad.y, plan.src.w, plan.src.h);
+  return { plan, mask: state.segment(crop) };
+}
+function judgeNow(now, W, H) {
+  state.judgeAt = now;
+  try {
+    const { mask } = maskOf(video, W, H);
+    const turn = state.face ? faceTurn(state.face.detectForVideo(video, now)?.faceLandmarks?.[0]) : null;
+    state.profile = judgeFromMask(mask, W, H, turn, !!state.face);
+    if (state.profile.facing) state.autoFacing = state.profile.facing;
+  } catch (e) { console.error(e); state.profile = null; }
+  showChecks();
+}
+function showChecks() {
+  const p = state.profile;
+  setText("judge", !p ? "横顔の判定: —" : p.ok ? "横顔の判定: OK(" + (toScreen(p.facing) === "left" ? "画面で左向き" : "画面で右向き") + ")" : "横顔の判定: まだ");
+  $("judge").className = "judge" + (p?.ok ? " ok" : "");
+  const list = $("checks");
+  (p?.checks || []).forEach((c, i) => {
+    const li = list.children[i] || list.appendChild(document.createElement("li"));
+    const t = (c.ok ? "✓ " : "・ ") + c.label + " — " + c.value;
+    if (li.textContent !== t) li.textContent = t;
+    li.className = c.ok ? "ok" : "";
+  });
+  if (!p) list.textContent = "";
+}
 
 // ---- 音(横を向くと画面が見えないので、残りの秒と、撮影を、音で知らせる) ----
 function beep(freq, sec) {
@@ -57,7 +100,7 @@ function beep(freq, sec) {
 function drawGuide() {
   const W = overlay.width, H = overlay.height, g = guideShape(W, H, imageFacing()), k = W / Math.max(1, overlay.clientWidth);
   octx.clearRect(0, 0, W, H);
-  octx.strokeStyle = "rgba(255,255,255,0.8)"; octx.lineWidth = 2.5 * k; octx.setLineDash([10 * k, 8 * k]);
+  octx.strokeStyle = state.profile?.ok ? "rgba(61,220,132,0.95)" : "rgba(255,255,255,0.8)"; octx.lineWidth = 2.5 * k; octx.setLineDash([10 * k, 8 * k]);
   octx.beginPath(); octx.ellipse(g.head.x, g.head.y, g.head.rx, g.head.ry, 0, 0, 2 * Math.PI); octx.stroke();
   for (const line of g.lines) { octx.beginPath(); line.forEach((p, i) => (i ? octx.lineTo(p.x, p.y) : octx.moveTo(p.x, p.y))); octx.stroke(); }
   octx.setLineDash([]);
@@ -85,6 +128,7 @@ function updateButtons() {
   $("again").hidden = p !== "result";
   for (const id of ["facing", "timer", "flip"]) $(id).disabled = p !== "live";
   $("result").hidden = p !== "result";
+  $("judgeBox").hidden = p !== "live" && p !== "count";
   $("count").hidden = p !== "count";
 }
 function startShoot() {
@@ -105,14 +149,16 @@ function capture() {
   setTimeout(analyze, 30);
 }
 function analyze() {
-  const W = photo.width, H = photo.height, facing = imageFacing();
-  const region = searchRegion(W, H, facing), plan = cropPlan(W, H);
-  let r;
+  const W = photo.width, H = photo.height, chosen = $("facing").value;
+  let r, region = null, facing = imageFacing(), how = "指定";
   try {
-    crop.width = plan.canvas.w; crop.height = plan.canvas.h;
-    cctx.fillStyle = "#000"; cctx.fillRect(0, 0, crop.width, crop.height);
-    cctx.drawImage(photo, plan.src.x, plan.src.y, plan.src.w, plan.src.h, plan.pad.x, plan.pad.y, plan.src.w, plan.src.h);
-    const mask = state.segment(crop);
+    const { plan, mask } = maskOf(photo, W, H);
+    if (chosen === "auto") {   // 向きは、撮った写真そのものから決める
+      const j = judgeFromMask(mask, W, H, null);
+      how = j.facing ? "自動" : "自動で分からず、この向きで測定";
+      facing = j.facing || facing;
+    }
+    region = searchRegion(W, H, facing);
     const rgba = pctx.getImageData(0, 0, W, H).data, data = new Uint8ClampedArray(W * H);
     for (let i = 0; i < data.length; i++) data[i] = 0.3 * rgba[i * 4] + 0.59 * rgba[i * 4 + 1] + 0.11 * rgba[i * 4 + 2];
     const raw = mask ? backContour(maskReader(mask, plan, W, H, facing), region, W, H, { gray: { data, w: W, h: H }, maskStep: plan.canvas.w / mask.w + 2 }) : [];
@@ -121,18 +167,19 @@ function analyze() {
     console.error(e);
     r = { ok: false, reason: "few", found: 0, points: [], metrics: null };
   }
+  r.facing = facing; r.facingText = (toScreen(facing) === "left" ? "画面で左向き" : "画面で右向き") + "(" + how + ")";
   state.result = r; state.region = region; state.phase = "result";
   vctx.drawImage(photo, 0, 0);
   octx.clearRect(0, 0, W, H);
   drawResult(octx, r, W / Math.max(1, overlay.clientWidth));
   const t = resultTexts(r);
   setText("verdict", t.verdict); $("verdict").className = "verdict " + (r.ok ? "ok" : "ng");
-  setText("nDepth", t.depth); setText("nAt", t.at); setText("nTilt", t.tilt); setText("nFound", t.found);
+  setText("nDepth", t.depth); setText("nAt", t.at); setText("nTilt", t.tilt); setText("nFound", t.found); setText("nFacing", r.facingText);
   setText("guide", r.ok ? "写真の上の緑の線が、首の後ろに沿っているか確かめてください" : "うまく取れませんでした。下の説明を見て、撮り直してください");
   updateButtons();
 }
 function backToLive(why = "") {
-  state.phase = "live"; state.result = null; updateButtons();
+  state.phase = "live"; state.result = null; state.profile = null; showChecks(); updateButtons();
   if (why) setText("guide", why);
 }
 function savePhoto() {
@@ -164,6 +211,7 @@ function loop() {
     state.camera = "カメラが映っています(" + W + " × " + H + ")"; showStatus();
   }
   vctx.drawImage(video, 0, 0, W, H);
+  if (state.segment && now - state.judgeAt >= JUDGE_MS) judgeNow(now, W, H);
   drawGuide();
   updateButtons();
   if (state.phase === "count") {
@@ -171,8 +219,8 @@ function loop() {
     if (left <= 0) return capture();
     setText("count", String(left));
     if (left !== state.lastBeep) { state.lastBeep = left; beep(left <= 3 ? 880 : 660, 0.12); }
-    setText("guide", "あと " + left + " 秒\nカメラに真横を向けて、じっとしてください");
-  } else setText("guide", state.segment ? "カメラに真横を向けて、点線の形に合わせてください" : "切り分けの部品を準備しています");
+    setText("guide", "あと " + left + " 秒\n" + (state.profile?.ok ? "横顔になっています。じっとしてください" : state.profile?.message || "カメラに真横を向けてください"));
+  } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : state.profile?.ok ? "横顔になっています。「撮影する」を押してください" : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
 }
 
 // ---- つなぎ ----
@@ -180,14 +228,15 @@ $("shoot").addEventListener("click", startShoot);
 $("cancel").addEventListener("click", () => backToLive("中止しました"));
 $("again").addEventListener("click", () => backToLive());
 $("save").addEventListener("click", savePhoto);
-$("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; startCamera(); });
+$("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; state.autoFacing = null; state.profile = null; showChecks(); startCamera(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && state.phase === "count") backToLive("画面が隠れたので、中止しました"); });
 window.__neck = () => ({
-  phase: state.phase, ready: !!state.segment, facingMode: state.facingMode, imageFacing: imageFacing(),
+  phase: state.phase, ready: !!state.segment, faceReady: !!state.face, autoFacing: state.autoFacing,
+  profile: state.profile && { ok: state.profile.ok, facing: state.profile.facing, checks: state.profile.checks.map((c) => ({ id: c.id, ok: c.ok, value: c.value })) }, facingMode: state.facingMode, imageFacing: imageFacing(),
   result: state.result && JSON.parse(JSON.stringify(state.result)), region: state.region && { y0: state.region.y0, y1: state.region.y1, from: state.region.from, to: state.region.to },
 });
 $("version").textContent = "版: " + VERSION;
 showStatus(); updateButtons();
 requestAnimationFrame(loop);
 startCamera();
-loadSegmenter();
+loadSegmenter().then(loadFace);

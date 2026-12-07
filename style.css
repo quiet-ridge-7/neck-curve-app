@@ -21,6 +21,10 @@ button:disabled, select:disabled { opacity: 0.45; cursor: default; }
 #video { position: absolute; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
 #view.mirror, #overlay.mirror { transform: scaleX(-1); }
 #count { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 120px; font-weight: bold; line-height: 1; color: #fff; text-shadow: 0 0 12px #000; }
+.judge { margin: 0; padding: 6px 12px; background: var(--panel); border: 2px solid var(--line); border-radius: 8px; font-weight: bold; }
+.judge.ok { border-color: var(--ok); color: var(--ok); }
+#checks { list-style: none; margin: 4px 0 8px; padding: 0 4px; font-size: 13px; color: var(--sub); }
+#checks li.ok { color: var(--ok); }
 .verdict { margin: 8px 0; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-weight: bold; }
 .verdict.ok { border-color: var(--ok); }
 .verdict.ng { border-color: var(--ng); color: var(--ng); }

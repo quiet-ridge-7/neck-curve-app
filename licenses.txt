@@ -18,6 +18,13 @@
               (公開する前に、モデルカードでの最終確認が必要です)
    変更     : そのまま、使っています(変更していません)
 
+3. 顔のモデル(Face Landmarker)
+   ファイル : models/face_landmarker.task
+   提供     : Google MediaPipe
+   ライセンス: Apache License, Version 2.0 と、広く報告されています
+              (Google のモデルカードでの、最終確認が必要です)
+   変更     : そのまま、コピーして、使っています(変更していません)
+
 このアプリの、その他の部分(index.html、app.js、neck.mjs など)は、
 このアプリの作者が、書いた物です。
 

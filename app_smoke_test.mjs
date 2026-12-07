@@ -71,7 +71,15 @@ try {
         g.fillStyle = "rgb(205,205,200)"; g.fillRect(0, 0, W, H);
         if (location.search.includes("empty=1")) return;
         g.fillStyle = "rgb(45,40,38)";
-        g.beginPath(); g.ellipse(W / 2 - 0.03 * U, H / 2 - 0.17 * U, 0.15 * U, 0.19 * U, 0, 0, 2 * Math.PI); g.fill();
+        const P = (dx, dy) => [W / 2 + dx * U, H / 2 + dy * U];
+        if (location.search.includes("front=1")) {
+          g.beginPath(); g.ellipse(W / 2, H / 2 - 0.17 * U, 0.15 * U, 0.19 * U, 0, 0, 2 * Math.PI); g.fill();
+          g.beginPath(); g.moveTo(...P(-0.08, -0.03)); for (const q of [[0.08, -0.03], [0.09, 0.12], [0.45, 0.24], [0.46, 0.6], [-0.46, 0.6], [-0.45, 0.24], [-0.09, 0.12]]) g.lineTo(...P(...q)); g.closePath(); g.fill();
+          return;
+        }
+        const nose = location.search.includes("nose=1");
+        g.beginPath(); g.ellipse(W / 2 - (nose ? 0 : 0.03 * U), H / 2 - 0.17 * U, (nose ? 0.17 : 0.15) * U, 0.19 * U, 0, 0, 2 * Math.PI); g.fill();
+        if (nose) { g.beginPath(); g.moveTo(...P(-0.165, -0.2)); g.lineTo(...P(-0.225, -0.12)); g.lineTo(...P(-0.15, -0.09)); g.closePath(); g.fill(); }
         g.beginPath(); g.moveTo(W / 2 - 0.1 * U, H / 2 - 0.1 * U); g.lineTo(back(y0), y0); for (let y = y0; y <= y1; y++) g.lineTo(back(y), y); g.lineTo(W / 2 + 0.3 * U, H); g.lineTo(W / 2 - 0.22 * U, H); g.lineTo(W / 2 - 0.1 * U, H / 2 + 0.2 * U); g.closePath(); g.fill();
       };
       draw(); setInterval(draw, 33);
@@ -81,6 +89,12 @@ try {
       const w = 256, h = 144, t = document.createElement("canvas"); t.width = w; t.height = h; const g = t.getContext("2d"); g.drawImage(canvas, 0, 0, w, h);
       const d = g.getImageData(0, 0, w, h).data, data = new Float32Array(w * h); for (let i = 0; i < data.length; i++) data[i] = d[i * 4] < 120 ? 1 : 0; return { data, w, h };
     };
+    if (location.search.includes("seg=fake")) window.__FACE_FAKE__ = { detectForVideo() {
+      const t = new URLSearchParams(location.search).get("face");
+      if (t === null) return { faceLandmarks: [] };
+      const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.4 })); lm[234] = { x: 0.4, y: 0.4 }; lm[454] = { x: 0.6, y: 0.4 }; lm[1] = { x: 0.5 - 0.1 * Number(t), y: 0.4 };
+      return { faceLandmarks: [lm] };
+    } };
     if (location.search.includes("gum=deny")) navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error("deny"), { name: "NotAllowedError" }));
     window.__saved = []; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) { window.__saved.push(this.download); return; } return click.call(this); };
   ` });
@@ -112,7 +126,8 @@ try {
   // ---- B. 偽の切り分けで、流れと数字 ----
   await load("?gum=neck&seg=fake");
   await ready();
-  check("B1 はじめは、顔の向き「左向き」、タイマー 5 秒。結果の欄と「撮り直す」は出ていない", (await ev(`document.getElementById("facing").value + document.getElementById("timer").value`)) === "left5" && (await hidden("result")) && (await hidden("again")) && (await hidden("cancel")));
+  check("B1 はじめは、顔の向き「自動」、タイマー 5 秒。結果の欄と「撮り直す」は出ていない", (await ev(`document.getElementById("facing").value + document.getElementById("timer").value`)) === "auto5" && (await hidden("result")) && (await hidden("again")) && (await hidden("cancel")));
+  await set("facing", "left");
   check("B2 前面カメラ(鏡)では、画面の向きと写真の向きが逆になる", (await st()).imageFacing === "right");
   await set("facing", "right");
   check("B3 画面で「右向き」を選ぶと、写真の中では左向き", (await st()).imageFacing === "left");
@@ -166,6 +181,44 @@ try {
   await shoot("0");
   const pr = (await st()).result;
   check("C2 縦長の写真でも、線が取れて、くぼみ 11.1% ± 2.5", pr.ok && Math.abs(pr.metrics.depthPct - 11.1) < 2.5, JSON.stringify(pr.metrics && [pr.metrics.depthPct, pr.found]));
+  // ---- D. 横顔の判定 ----
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false });
+  const judged = (cond, what) => waitFor(`window.__neck().faceReady && window.__neck().profile && (${cond})`, what, 30000);
+  await load("?gum=neck&seg=fake&nose=1");
+  await ready();
+  await judged(`window.__neck().profile.ok`, "横顔の判定 OK");
+  await sleep(300);
+  const d1 = await st();
+  check("D1 横向きの絵(鼻つき)は、4項目とも ✓。写真の中では左向き。前面カメラ(鏡)なので「画面で右向き」と出る。案内も「横顔になっています」", d1.profile.ok && d1.profile.facing === "left" && d1.autoFacing === "left" && d1.profile.checks.every((c) => c.ok) && (await text("#judge")) === "横顔の判定: OK(画面で右向き)" && /横顔になっています/.test(await text("#guide")) && (await ev(`document.querySelectorAll("#checks li.ok").length`)) === 4, JSON.stringify(d1.profile) + await text("#judge"));
+  check("D2 判定が OK の時は、ガイドの点線が緑になる", (await pixels([61, 220, 132])) > 500, String(await pixels([61, 220, 132])));
+  check("D3 判定が OK でも、勝手には撮らない(今は判定だけ)", d1.phase === "live" && d1.result === null);
+  await shoot("0");
+  const d4 = (await st()).result;
+  check("D4 「自動」で撮ると、写真から向きが決まり、首の後ろ(写真の右側)の線が取れる。結果に「画面で右向き(自動)」と出る", d4.ok && d4.facing === "left" && d4.points.every((q) => q.x > 640) && Math.abs(d4.metrics.depthPct - 11.1) < 3 && (await text("#nFacing")) === "画面で右向き(自動)" && (await hidden("judgeBox")), JSON.stringify(d4.metrics && d4.metrics.depthPct) + await text("#nFacing"));
+  await click("again"); await click("flip");
+  await waitFor(`window.__neck().facingMode === "environment" && !document.getElementById("view").classList.contains("mirror")`, "背面へ", 10000);
+  await judged(`window.__neck().profile.ok`, "背面でも判定 OK");
+  await sleep(300);
+  check("D5 背面カメラ(鏡でない)では、同じ絵が「画面で左向き」", (await text("#judge")) === "横顔の判定: OK(画面で左向き)", await text("#judge"));
+  await load("?gum=neck&seg=fake&front=1&face=0.05");
+  await ready(); await judged(`true`, "正面の判定");
+  await sleep(500);
+  const d6 = (await st()).profile;
+  check("D6 正面の絵は「まだ」。顔・鼻の形・体の項目が ✓ にならず、案内が出る", !d6.ok && ["face", "nose", "body"].every((id) => !d6.checks.find((c) => c.id === id).ok) && (await text("#judge")) === "横顔の判定: まだ" && /真横を向いてください/.test(await text("#guide")), JSON.stringify(d6));
+  await load("?gum=neck&seg=fake&nose=1&face=0.4");
+  await ready(); await judged(`true`, "斜めの顔"); await sleep(500);
+  const d7 = (await st()).profile;
+  check("D7 輪郭が横でも、顔の点が斜め(鼻のずれ 0.4)なら「まだ」", !d7.ok && !d7.checks.find((c) => c.id === "face").ok && d7.checks.find((c) => c.id === "nose").ok, JSON.stringify(d7));
+  await load("?gum=neck&nose=1");
+  await ready(); await judged(`true`, "本物の部品の判定(横)"); await sleep(800);
+  const real1 = (await st()).profile;
+  check("D8 本物の部品(切り分けと顔)でも、鼻つきの横向きの絵は OK で、向きも合う", real1.ok && real1.facing === "left", JSON.stringify(real1));
+  await load("?gum=neck&front=1");
+  await ready(); await judged(`true`, "本物の部品の判定(正面)"); await sleep(800);
+  const real2 = (await st()).profile;
+  check("D9 本物の部品でも、正面の形の絵は「まだ」", !real2.ok, JSON.stringify(real2));
+  console.log("   (参考: 本物の部品 横=" + real1.checks.map((c) => c.value).join(" | ") + " / 正面=" + real2.checks.map((c) => c.value).join(" | ") + ")");
+
   await load("?gum=deny&seg=fake");
   await waitFor(`/許可されていません/.test(document.getElementById("status").textContent)`, "許可なしの文");
   check("C3 カメラが許可されない時は、理由が出て、撮影できない", await ev(`document.getElementById("shoot").disabled`));

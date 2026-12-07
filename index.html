@@ -24,6 +24,7 @@
     <div class="row settings">
       <label for="facing">画面の中の顔の向き</label>
       <select id="facing">
+        <option value="auto" selected>自動</option>
         <option value="left">← 左向き</option>
         <option value="right">右向き →</option>
       </select>
@@ -35,6 +36,10 @@
         <option value="10">10 秒</option>
       </select>
       <button id="flip" type="button" class="sub">カメラを切り替える</button>
+    </div>
+    <div id="judgeBox">
+      <p id="judge" class="judge">横顔の判定: —</p>
+      <ul id="checks"></ul>
     </div>
     <div class="stagebox">
       <div id="stage">
@@ -52,11 +57,13 @@
         <dt>いちばん曲がっている高さ</dt><dd id="nAt">—</dd>
         <dt>線の傾き(+ は、上が前に出ている)</dt><dd id="nTilt">—</dd>
         <dt>線が取れた割合</dt><dd id="nFound">—</dd>
+        <dt>顔の向き</dt><dd id="nFacing">—</dd>
       </dl>
       <p class="note">緑の線が取り出した首の後ろの線、白の点線が上下の端を結んだ直線、黄色がいちばん深い所です。</p>
       <button id="save" type="button" class="sub">写真を保存する(線入り。顔が写ります)</button>
     </section>
     <ul class="tips">
+      <li>「横顔の判定」の4つに ✓ が付くと OK です(点線も緑になります)。今は判定だけで、撮影は「撮影する」を押します。基準の数字は仮の値です。</li>
       <li>カメラに<b>真横</b>を向け、点線の形に頭と首を合わせます。背すじは、いつもの姿勢のままにします。</li>
       <li><b>髪は首にかからないようにまとめ</b>、えりの低い服にします。背景は、無地で、髪や服と違う色がよく取れます。</li>
       <li>横を向くと画面が見えないので、タイマーを使います。残りの秒は音でも知らせます。だれかに背面カメラで撮ってもらうと、合わせやすくなります。</li>
