@@ -6,14 +6,14 @@ import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-5";
+export const VERSION = "N1-6";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
 const photo = document.createElement("canvas"), pctx = photo.getContext("2d", { willReadFrequently: true });
 const crop = document.createElement("canvas"), cctx = crop.getContext("2d", { willReadFrequently: true });
 // phase: live(映像)→ count(タイマー)→ busy(線を探す)→ result(結果)
-const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, countEnd: 0, lastBeep: 0, result: null, region: null, face: null, profile: null, autoFacing: null, judgeAt: 0, hold: null, pose: null, posePoints: [], poseError: false };
+const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, countEnd: 0, lastBeep: 0, result: null, region: null, face: null, profile: null, autoFacing: null, judgeAt: 0, hold: null, pose: null, poseRaw: null, posePoints: [], poseError: false };
 let audio = null;
 
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -62,11 +62,13 @@ async function loadPose() {
   showPose();
 }
 
-// ---- 姿勢の点(今は表示だけ。判定と測定には使わない) ----
+// ---- 姿勢の点(顔の向きを決めるのに使う。表示は、チェックがある時だけ) ----
 function runPose(source, W, H) {
-  try { state.posePoints = state.pose && $("pose").checked ? posePoints(state.pose(source), W, H) : []; }
-  catch (e) { console.error(e); state.posePoints = []; }
+  try { state.poseRaw = state.pose ? state.pose(source) : null; }
+  catch (e) { console.error(e); state.poseRaw = null; }
+  state.posePoints = posePoints(state.poseRaw, W, H);
 }
+const poseInput = () => ({ landmarks: state.poseRaw, ready: !!state.pose });
 function showPose() {
   $("poseBox").hidden = !$("pose").checked;
   const s = state.pose ? poseSummary(state.posePoints) : { head: state.poseError ? "姿勢の部品の準備に失敗しました" : "姿勢の部品を準備しています", rows: [] };
@@ -108,13 +110,13 @@ function maskOf(source, W, H) {
 }
 function judgeNow(now, W, H) {
   state.judgeAt = now;
+  runPose(view, W, H); showPose();
   try {
     const { mask } = maskOf(video, W, H);
     const turn = state.face ? faceTurn(state.face.detectForVideo(video, now)?.faceLandmarks?.[0]) : null;
-    state.profile = judgeFromMask(mask, W, H, turn, !!state.face);
+    state.profile = judgeFromMask(mask, W, H, poseInput(), turn, !!state.face);
     if (state.profile.facing) state.autoFacing = state.profile.facing;
   } catch (e) { console.error(e); state.profile = null; }
-  runPose(view, W, H); showPose();
   // 自動撮影: 映像を見ている時だけ(タイマー中は、タイマーに任せる)。OK が 1秒続いたら撮る
   const before = state.hold;
   state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now) : null;
@@ -223,12 +225,14 @@ function capture() {
 function analyze() {
   const W = photo.width, H = photo.height, chosen = $("facing").value;
   let r, region = null, facing = imageFacing(), how = "指定";
+  runPose(photo, W, H); showPose();   // 撮った写真そのものの点
   try {
     const { plan, mask } = maskOf(photo, W, H);
-    if (chosen === "auto") {   // 向きは、撮った写真そのものから決める
-      const j = judgeFromMask(mask, W, H, null);
-      how = j.facing ? "自動" : "自動で分からず、この向きで測定";
-      facing = j.facing || facing;
+    if (chosen === "auto") {   // 向きは、撮った写真の、鼻・目・口と耳の位置で決める。分からなければ、測らない
+      const j = judgeFromMask(mask, W, H, poseInput(), null);
+      facing = j.facing;
+      if (!facing) throw Object.assign(new Error("顔の向きが分からない"), { reason: j.features ? "facing" : "few" });   // 人がいない時は「線が取れない」
+      how = "自動: 鼻・目・口が耳より前。差 " + Math.abs(j.gap).toFixed(2);
     }
     region = searchRegion(W, H, facing);
     const rgba = pctx.getImageData(0, 0, W, H).data, data = new Uint8ClampedArray(W * H);
@@ -236,15 +240,14 @@ function analyze() {
     const raw = mask ? backContour(maskReader(mask, plan, W, H, facing), region, W, H, { gray: { data, w: W, h: H }, maskStep: plan.canvas.w / mask.w + 2 }) : [];
     r = analyzeNeck(raw, region, W, H, facing);
   } catch (e) {
-    console.error(e);
-    r = { ok: false, reason: "few", found: 0, points: [], metrics: null };
+    if (!e.reason) console.error(e);
+    r = { ok: false, reason: e.reason || "few", found: 0, points: [], metrics: null, marks: [] };
   }
-  r.facing = facing; r.facingText = (toScreen(facing) === "left" ? "画面で左向き" : "画面で右向き") + "(" + how + ")";
+  r.facing = facing; r.facingText = facing ? (toScreen(facing) === "left" ? "画面で左向き" : "画面で右向き") + "(" + how + ")" : "分かりません";
   state.result = r; state.region = region; state.phase = "result";
   vctx.drawImage(photo, 0, 0);
   octx.clearRect(0, 0, W, H);
   drawResult(octx, r, W / Math.max(1, overlay.clientWidth), mirrored());
-  runPose(photo, W, H); showPose();   // 撮った写真そのものの点を出す
   drawPose(octx, W / Math.max(1, overlay.clientWidth), mirrored());
   const t = resultTexts(r);
   setText("verdict", t.verdict); $("verdict").className = "verdict " + (r.ok ? "ok" : "ng");
@@ -253,7 +256,7 @@ function analyze() {
   updateButtons();
 }
 function backToLive(why = "") {
-  state.phase = "live"; state.result = null; state.profile = null; state.hold = null; state.posePoints = []; showChecks(); showPose(); updateButtons();
+  state.phase = "live"; state.result = null; state.profile = null; state.hold = null; state.poseRaw = null; state.posePoints = []; showChecks(); showPose(); updateButtons();
   if (why) setText("guide", why);
 }
 function savePhoto() {
@@ -310,11 +313,11 @@ $("shoot").addEventListener("click", startShoot);
 $("auto").checked = new URLSearchParams(location.search).get("auto") !== "0";   // ?auto=0 は、自動撮影を切って始める
 $("auto").addEventListener("change", () => { state.hold = null; showChecks(); });
 document.addEventListener("pointerdown", readyAudio);
-$("pose").addEventListener("change", () => { if (!$("pose").checked) state.posePoints = []; showPose(); });
+$("pose").addEventListener("change", showPose);
 $("cancel").addEventListener("click", () => backToLive("中止しました"));
 $("again").addEventListener("click", () => backToLive());
 $("save").addEventListener("click", savePhoto);
-$("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; state.autoFacing = null; state.profile = null; state.hold = null; state.posePoints = []; showChecks(); showPose(); startCamera(); });
+$("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; state.autoFacing = null; state.profile = null; state.hold = null; state.poseRaw = null; state.posePoints = []; showChecks(); showPose(); startCamera(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && state.phase === "count") backToLive("画面が隠れたので、中止しました"); });
 window.__neck = () => ({
   poseReady: !!state.pose, pose: state.posePoints.map((p) => ({ i: p.i, name: p.name, x: p.x, y: p.y, v: p.v, shown: p.shown })),

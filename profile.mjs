@@ -1,13 +1,13 @@
 // profile.mjs — 横顔の判定。画面は使わない(試験できる)。
-//   使う手がかりは2つ: (1) 人の切り分けから作る輪郭の形  (2) 顔の点(正面や斜めの顔が見つかれば、まだ横ではない)
+//   使う手がかり: (1) 人の切り分けから作る輪郭(頭と肩の大きさ)  (2) 顔の点(正面や斜めの顔が見つかれば、まだ横ではない)
+//   顔の向き(左右)は、姿勢の部品の点だけで決める: 鼻・目・口が、耳より どちら側にあるか
 //   座標は写真の画素(左右反転していない向き)。facing: "left" = 鼻が画像の左。
 import { maskReader, cropPlan } from "./neck.mjs";
 
 // ★ すべて仮の値。実際の人で、画面の数字を見て、調整する
 export const PROFILE = {
   faceTurn: 0.7,      // 顔の点が見つかる時: 鼻のずれ(顔の半分の幅を 1)がこれ以上なら、横向きとみなす(正面は 0)
-  bump: 0.035,        // 鼻の出っ張りの強さ(頭の幅を 1)の下限
-  bumpRatio: 1.6,     // 出っ張りの強い側が、反対側の何倍以上か
+  sideGap: 0.25,      // 鼻・目・口の平均と、耳の平均の、横の差(頭の幅を 1)の下限
   shoulder: 2.1,      // 肩のあたりの幅 ÷ 頭の幅 の上限(正面だと大きい)
   minHeadW: 0.15,     // 頭の幅(写真の短い辺を 1)の下限
   minHeadH: 0.22,     // 頭の高さ(上から首のくびれまで)の下限
@@ -42,9 +42,7 @@ export function silhouette(read, plan, W, H) {
   return { rows, step };
 }
 
-const median3 = (v, i) => { const a = v[Math.max(0, i - 1)], b = v[i], c = v[Math.min(v.length - 1, i + 1)]; return Math.max(Math.min(a, b), Math.min(Math.max(a, b), c)); };
-
-// 輪郭から、頭の大きさ、肩の幅の割合、左右の出っ張り(鼻など)の強さ
+// 輪郭から、頭の大きさと、肩の幅の割合
 export function profileFeatures({ rows, step }, U) {
   if (rows.length < 10) return null;
   const top = rows[0].y, width = rows.map((q) => q.r - q.l);
@@ -57,17 +55,19 @@ export function profileFeatures({ rows, step }, U) {
   const headW = width[iMax], headH = rows[iNeck].y - top;
   const sh = within(rows[iNeck].y, rows[iNeck].y + 0.3 * U);
   const shoulderRatio = Math.max(...sh.map((i) => width[i])) / headW;
-  // 出っ張り: その高さの端が、少し上と少し下の端を結んだ所より、どれだけ外へ出ているか(丸い後ろ頭は小さく、鼻は大きい)
-  const bumpOf = (out) => {
-    const v = out.map((_, i) => median3(out, i)), k = Math.max(2, Math.round((0.12 * headH) / step));
-    let best = 0;
-    for (const i of within(top + 0.3 * headH, top + 0.9 * headH)) {
-      if (i - k < 0 || i + k >= v.length) continue;
-      best = Math.max(best, v[i] - (v[i - k] + v[i + k]) / 2);
-    }
-    return best / headW;
-  };
-  return { top, headW, headH, neckY: rows[iNeck].y, headWk: headW / U, headHk: headH / U, shoulderRatio, bumpLeft: bumpOf(rows.map((q) => -q.l)), bumpRight: bumpOf(rows.map((q) => q.r)) };
+  return { top, headW, headH, neckY: rows[iNeck].y, headWk: headW / U, headHk: headH / U, shoulderRatio };
+}
+
+// 顔の向き。 landmarks: 姿勢の部品の点(x は 0〜1)。 headW: 輪郭の頭の幅(画素)
+//   鼻(0)・目(2,5)・口(9,10)の平均が、耳(7,8)の平均より左なら "left"、右なら "right"。差が小さければ null
+const FRONT_IDS = [0, 2, 5, 9, 10], EAR_IDS = [7, 8];
+export function poseFacing(landmarks, W, headW, opt = PROFILE) {
+  const none = { facing: null, gap: null };
+  if (!(headW > 0) || [...FRONT_IDS, ...EAR_IDS].some((i) => !landmarks?.[i])) return none;
+  if ([0, ...EAR_IDS].some((i) => landmarks[i].x < 0 || landmarks[i].x > 1)) return none;   // 鼻か耳が画面の外
+  const mean = (ids) => ids.reduce((a, i) => a + landmarks[i].x, 0) / ids.length;
+  const gap = ((mean(FRONT_IDS) - mean(EAR_IDS)) * W) / headW;
+  return { facing: Math.abs(gap) >= opt.sideGap ? (gap < 0 ? "left" : "right") : null, gap };
 }
 
 // 顔の点から、鼻のずれ(−1〜1 くらい。マイナス = 鼻が画像の左)。顔が無ければ null
@@ -77,18 +77,20 @@ export function faceTurn(lm) {
   return half > 1e-4 ? (lm[1].x - (lm[234].x + lm[454].x) / 2) / half : null;
 }
 
-// 判定。 turn: faceTurn の値(顔が見つからなければ null)。 faceReady: 顔の部品の準備ができているか
-export function judgeProfile(f, turn, faceReady = true, opt = PROFILE) {
+// 判定。 side: poseFacing の結果に ready(姿勢の部品の準備)を足した物
+// turn: faceTurn の値(顔が見つからなければ null)。 faceReady: 顔の部品の準備ができているか
+export function judgeProfile(f, side, turn, faceReady = true, opt = PROFILE) {
   const person = !!f && f.headWk >= opt.minHeadW && f.headHk >= opt.minHeadH;
-  const big = f ? Math.max(f.bumpLeft, f.bumpRight) : 0, small = f ? Math.min(f.bumpLeft, f.bumpRight) : 0;
-  const nose = person && big >= opt.bump && big >= opt.bumpRatio * small;
-  const facing = nose ? (f.bumpLeft > f.bumpRight ? "left" : "right") : null;
+  const facing = person && side?.facing ? side.facing : null;
+  const gap = side?.gap ?? null;
   const face = faceReady && (turn === null || Math.abs(turn) >= opt.faceTurn);
   const body = person && f.shoulderRatio <= opt.shoulder;
   const checks = [
     { id: "person", label: "頭と肩が映っている", ok: person, value: f ? "頭の幅 " + f.headWk.toFixed(2) + " / 高さ " + f.headHk.toFixed(2) : "—", advice: "頭と肩が、点線の中に映るようにしてください" },
     { id: "face", label: "顔が正面を向いていない", ok: face, value: !faceReady ? "顔の部品を準備中" : turn === null ? "顔の点なし" : "鼻のずれ " + Math.abs(turn).toFixed(2) + "(" + opt.faceTurn + " 以上)", advice: faceReady ? "顔が、まだ正面か斜めです。もっと真横を向いてください" : "顔の部品を準備しています" },
-    { id: "nose", label: "横顔の形(鼻が片側に出ている)", ok: nose, value: person ? "出っ張り 左 " + f.bumpLeft.toFixed(3) + " / 右 " + f.bumpRight.toFixed(3) : "—", advice: "鼻の形が分かるように、真横を向いてください。背景は無地にしてください" },
+    { id: "side", label: "顔の向きが分かる(鼻・目・口が、耳より片側)", ok: !!facing,
+      value: !side?.ready ? "姿勢の部品を準備中" : gap === null ? "鼻や耳の点なし" : "差 " + Math.abs(gap).toFixed(2) + "(" + opt.sideGap + " 以上)",
+      advice: !side?.ready ? "姿勢の部品を準備しています" : "鼻と耳が映るように、真横を向いてください" },
     { id: "body", label: "体も横向き(肩の幅がせまい)", ok: body, value: person ? "肩 ÷ 頭 " + f.shoulderRatio.toFixed(2) + "(" + opt.shoulder + " 以下)" : "—", advice: "肩も、いっしょに横へ向けてください" },
   ];
   const ng = checks.find((c) => !c.ok);
@@ -96,10 +98,12 @@ export function judgeProfile(f, turn, faceReady = true, opt = PROFILE) {
 }
 
 // 写真と切り分けの結果から、まとめて判定する
-export function judgeFromMask(mask, W, H, turn, faceReady = true) {
+//   pose: { landmarks, ready }
+export function judgeFromMask(mask, W, H, pose, turn, faceReady = true) {
   const plan = cropPlan(W, H);
   const f = mask ? profileFeatures(silhouette(maskReader(mask, plan, W, H, "left"), plan, W, H), Math.min(W, H)) : null;
-  return { ...judgeProfile(f, turn, faceReady), features: f };
+  const side = { ...poseFacing(pose?.landmarks, W, f?.headW), ready: !!pose?.ready };
+  return { ...judgeProfile(f, side, turn, faceReady), gap: side.gap, features: f };
 }
 
 // ---- 自動撮影: 横顔の判定の OK が、途切れずに続いたら撮る ----

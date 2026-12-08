@@ -162,6 +162,7 @@ export function analyzeNeck(rawPoints, region, W, H, facing, opt = NECK) {
 }
 
 export const REASON_TEXT = {
+  facing: "顔の向きが分からないので、測りませんでした。「撮り直す」を押して、真横を向くか、「画面の中の顔の向き」を手で選んで撮ってください",
   few: "首の後ろの線が、取れませんでした。ガイドの形に、横向きで合わせて、撮り直してください。顔の向きの選び方も、確かめてください",
   rough: "線がガタガタです。髪が首にかかっていないか、背景が服や髪と似ていないかを、確かめて、撮り直してください",
 };
@@ -174,6 +175,6 @@ export function resultTexts(r) {
     depth: show ? (m.depthPct >= 0 ? "くぼみ " + m.depthPct.toFixed(1) : "ふくらみ " + (-m.depthPct).toFixed(1)) + " %" : "—",
     at: show ? "上から " + Math.round(m.at) + " %" : "—",
     tilt: show ? (m.tiltDeg >= 0 ? "+" : "") + m.tiltDeg.toFixed(1) + " 度" : "—",
-    found: Math.round(r.found * 100) + " %",
+    found: r.reason === "facing" ? "—" : Math.round(r.found * 100) + " %",
   };
 }

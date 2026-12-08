@@ -96,10 +96,12 @@ try {
       return { faceLandmarks: [lm] };
     } };
     if (location.search.includes("seg=fake")) window.__POSE_FAKE__ = () => {
-      if (window.__nopose) return null;
+      if (window.__nopose || location.search.includes("nopose=1")) return null;
       const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 1.4, visibility: 0.1 }));
       const set = (i, x, y, v) => { lm[i] = { x, y, visibility: v }; };
       set(0, 0.38, 0.30, 0.99); set(2, 0.41, 0.26, 0.97); set(5, 0.42, 0.26, 0.4); set(7, 0.50, 0.29, 0.92); set(8, 0.52, 0.31, 0.2); set(9, 0.40, 0.37, 0.9); set(10, 0.41, 0.37, 0.4); set(11, 0.50, 0.74, 0.9); set(12, 0.55, 0.74, 0.3);
+      if (location.search.includes("front=1")) { set(0, 0.50, 0.30, 0.99); set(2, 0.52, 0.26, 0.97); set(5, 0.48, 0.26, 0.97); set(9, 0.51, 0.37, 0.9); set(10, 0.49, 0.37, 0.9); set(7, 0.57, 0.29, 0.92); set(8, 0.43, 0.29, 0.92); }
+      if (window.__side === "right") for (const q of lm) q.x = 1 - q.x;
       return lm;
     };
     if (location.search.includes("gum=deny")) navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error("deny"), { name: "NotAllowedError" }));
@@ -212,7 +214,7 @@ try {
   check("D3 自動撮影を切っていれば、判定が OK でも、勝手には撮らない", d1.phase === "live" && d1.result === null);
   await shoot("0");
   const d4 = (await st()).result;
-  check("D4 「自動」で撮ると、写真から向きが決まり、首の後ろ(写真の右側)の線が取れる。結果に「画面で右向き(自動)」と出る", d4.ok && d4.facing === "left" && d4.points.every((q) => q.x > 640) && Math.abs(d4.metrics.depthPct - 11.1) < 3 && (await text("#nFacing")) === "画面で右向き(自動)" && (await hidden("judgeBox")), JSON.stringify(d4.metrics && d4.metrics.depthPct) + await text("#nFacing"));
+  check("D4 「自動」で撮ると、写真から向きが決まり、首の後ろ(写真の右側)の線が取れる。結果に「画面で右向き(自動)」と出る", d4.ok && d4.facing === "left" && d4.points.every((q) => q.x > 640) && Math.abs(d4.metrics.depthPct - 11.1) < 3 && /^画面で右向き\(自動: 鼻・目・口が耳より前。差 0\.\d\d\)$/.test(await text("#nFacing")) && (await hidden("judgeBox")), JSON.stringify(d4.metrics && d4.metrics.depthPct) + await text("#nFacing"));
   await click("again"); await click("flip");
   await waitFor(`window.__neck().facingMode === "environment" && !document.getElementById("view").classList.contains("mirror")`, "背面へ", 10000);
   await judged(`window.__neck().profile.ok`, "背面でも判定 OK");
@@ -222,15 +224,15 @@ try {
   await ready(); await judged(`true`, "正面の判定");
   await sleep(500);
   const d6 = (await st()).profile;
-  check("D6 正面の絵は「まだ」。顔・鼻の形・体の項目が ✓ にならず、案内が出る", !d6.ok && ["face", "nose", "body"].every((id) => !d6.checks.find((c) => c.id === id).ok) && (await text("#judge")) === "横顔の判定: まだ" && /真横を向いてください/.test(await text("#guide")), JSON.stringify(d6));
+  check("D6 正面の絵は「まだ」。顔・鼻の形・体の項目が ✓ にならず、案内が出る", !d6.ok && ["face", "side", "body"].every((id) => !d6.checks.find((c) => c.id === id).ok) && (await text("#judge")) === "横顔の判定: まだ" && /真横を向いてください/.test(await text("#guide")), JSON.stringify(d6));
   await load("?gum=neck&seg=fake&nose=1&face=0.4");
   await ready(); await judged(`true`, "斜めの顔"); await sleep(500);
   const d7 = (await st()).profile;
-  check("D7 輪郭が横でも、顔の点が斜め(鼻のずれ 0.4)なら「まだ」", !d7.ok && !d7.checks.find((c) => c.id === "face").ok && d7.checks.find((c) => c.id === "nose").ok, JSON.stringify(d7));
+  check("D7 輪郭が横でも、顔の点が斜め(鼻のずれ 0.4)なら「まだ」", !d7.ok && !d7.checks.find((c) => c.id === "face").ok && d7.checks.find((c) => c.id === "side").ok, JSON.stringify(d7));
   await load("?gum=neck&nose=1");
   await ready(); await judged(`true`, "本物の部品の判定(横)"); await sleep(800);
   const real1 = (await st()).profile;
-  check("D8 本物の部品(切り分けと顔)でも、鼻つきの横向きの絵は OK で、向きも合う", real1.ok && real1.facing === "left", JSON.stringify(real1));
+  check("D8 本物の部品: 絵の人は、頭と肩・顔・体の3項目は合格。姿勢の部品は絵では体を見つけないので、向きは分からず「まだ」", ["person", "face", "body"].every((id) => real1.checks.find((c) => c.id === id).ok) && !real1.checks.find((c) => c.id === "side").ok && !real1.ok && real1.facing === null, JSON.stringify(real1));
   await load("?gum=neck&front=1");
   await ready(); await judged(`true`, "本物の部品の判定(正面)"); await sleep(800);
   const real2 = (await st()).profile;
@@ -251,7 +253,24 @@ try {
   check("F3 体が見つからない時は、そう書いて、点を出さない", /体が見つかりません/.test(await text("#poseHead")) && (await pixels([255, 64, 129])) === 0 && (await ev(`document.querySelectorAll("#poseList li").length`)) === 0);
   await ev(`window.__nopose = false; true`);
   await click("pose"); await sleep(600);
-  check("F4 チェックを外すと、点と一覧が消える", (await st()).pose.length === 0 && (await pixels([255, 64, 129])) === 0 && (await hidden("poseBox")));
+  check("F4 チェックを外すと、点と一覧が消える。向きは、点で決め続ける", (await pixels([255, 64, 129])) === 0 && (await hidden("poseBox")) && (await st()).profile.facing === "left");
+
+  // ---- G. 顔の向きは、姿勢の点だけで決める ----
+  await load("?gum=neck&seg=fake&nose=1");
+  await ready();
+  await ev(`window.__side = "right"; true`);
+  await waitFor(`window.__neck().profile && window.__neck().profile.facing === "right"`, "点が右向き");
+  await shoot("0");
+  check("G1 絵の鼻が左でも、点が右向きなら、右向き(写真の中)として測る", (await st()).result.facing === "right" && /^画面で左向き\(自動/.test(await text("#nFacing")), await text("#nFacing"));
+  await load("?gum=neck&seg=fake&nose=1&nopose=1&auto=default");
+  await ready(); await judged(`true`, "点なし"); await sleep(2000);
+  check("G2 点が無い時は、向きの項目が ✓ にならず、自動撮影もしない", (await st()).phase === "live" && !(await st()).profile.ok && (await st()).profile.facing === null);
+  await shoot("0");
+  check("G3 「自動」で撮っても、向きが分からなければ、測らない(線も番号も出さず、理由を出す)", !(await st()).result.ok && (await st()).result.points.length === 0 && /顔の向きが分からない/.test(await text("#verdict")) && (await text("#nFacing")) === "分かりません" && (await text("#nDepth")) === "—" && (await text("#nFound")) === "—", await text("#verdict"));
+  await click("again");
+  await set("facing", "right");
+  await shoot("0");
+  check("G4 向きを手で選べば、点が無くても測れる", (await st()).result.ok && (await st()).result.facing === "left" && /指定/.test(await text("#nFacing")), await text("#nFacing"));
 
   // ---- E. 自動撮影 ----
   // 最初に OK になった時刻と、撮れた時刻を、画面の中で記録する
