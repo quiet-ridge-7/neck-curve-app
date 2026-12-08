@@ -1,10 +1,10 @@
 // app.js — カメラ、ガイド、タイマー撮影、切り分け、結果の表示。計算は neck.mjs。
-import { guideShape, searchRegion, cropPlan, maskReader, backContour, analyzeNeck, resultTexts } from "./neck.mjs";
+import { guideShape, searchRegion, cropPlan, maskReader, backContour, analyzeNeck, resultTexts, frontSign } from "./neck.mjs";
 import { createSegmenter } from "./segment_setup.mjs";
 import { judgeFromMask, faceTurn, stepHold, AUTO } from "./profile.mjs";
 import { createFaceLandmarker } from "./face_setup.mjs";
 
-export const VERSION = "N1-3";
+export const VERSION = "N1-4";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -120,7 +120,8 @@ function drawGuide() {
 }
 
 // ---- 撮った写真の上に、結果の線を描く ----
-function drawResult(ctx, r, k) {
+// flip: 左右反転して見せる板に描く時は true(文字が裏返らないように、文字だけ先に反転しておく)
+function drawResult(ctx, r, k, flip = false) {
   if (!r?.points.length) return;
   ctx.strokeStyle = r.ok ? "#3ddc84" : "#ff8a65"; ctx.lineWidth = 3 * k; ctx.beginPath();
   r.points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
@@ -130,6 +131,21 @@ function drawResult(ctx, r, k) {
   ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5 * k; ctx.setLineDash([6 * k, 5 * k]); ctx.beginPath(); ctx.moveTo(m.top.x, m.top.y); ctx.lineTo(m.bottom.x, m.bottom.y); ctx.stroke(); ctx.setLineDash([]);
   ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 3 * k; ctx.beginPath(); ctx.moveTo(m.deepest.footX, m.deepest.footY); ctx.lineTo(m.deepest.x, m.deepest.y); ctx.stroke();
   ctx.fillStyle = "#ffd54f"; ctx.beginPath(); ctx.arc(m.deepest.x, m.deepest.y, 4 * k, 0, 2 * Math.PI); ctx.fill();
+  drawMarks(ctx, r, k, flip);
+}
+// C1〜C7 の目安: 線の上に点、首の後ろ側(体の外)に番号
+function drawMarks(ctx, r, k, flip) {
+  if (!r.marks?.length) return;
+  const back = -frontSign(r.facing), side = flip ? -back : back;
+  const gap = Math.hypot(r.marks[1].x - r.marks[0].x, r.marks[1].y - r.marks[0].y);
+  const size = Math.min(13 * k, gap * 0.9);   // となりの番号と重ならない大きさ
+  ctx.font = "bold " + size.toFixed(1) + "px sans-serif"; ctx.textBaseline = "middle"; ctx.textAlign = side > 0 ? "left" : "right";
+  for (const p of r.marks) {
+    ctx.fillStyle = "#40c4ff"; ctx.beginPath(); ctx.arc(p.x, p.y, Math.min(4 * k, gap * 0.25), 0, 2 * Math.PI); ctx.fill();
+    ctx.save(); ctx.translate(p.x + back * 10 * k, p.y); if (flip) ctx.scale(-1, 1);
+    ctx.lineWidth = 3 * k; ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.strokeText(p.label, 0, 0); ctx.fillText(p.label, 0, 0);
+    ctx.restore();
+  }
 }
 
 // ---- 撮影と、線の取り出し ----
@@ -182,7 +198,7 @@ function analyze() {
   state.result = r; state.region = region; state.phase = "result";
   vctx.drawImage(photo, 0, 0);
   octx.clearRect(0, 0, W, H);
-  drawResult(octx, r, W / Math.max(1, overlay.clientWidth));
+  drawResult(octx, r, W / Math.max(1, overlay.clientWidth), mirrored());
   const t = resultTexts(r);
   setText("verdict", t.verdict); $("verdict").className = "verdict " + (r.ok ? "ok" : "ng");
   setText("nDepth", t.depth); setText("nAt", t.at); setText("nTilt", t.tilt); setText("nFound", t.found); setText("nFacing", r.facingText);
@@ -200,6 +216,12 @@ function savePhoto() {
   const ctx = out.getContext("2d");
   ctx.drawImage(photo, 0, 0);
   drawResult(ctx, state.result, photo.width / 600);
+  if (state.result?.marks?.length) {   // 保存した写真だけを見ても、分かるように
+    const size = Math.max(12, Math.round(photo.width / 45)), text = "C1〜C7 は目安です(骨の位置ではありません)";
+    ctx.font = size + "px sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    ctx.lineWidth = size / 4; ctx.strokeStyle = "rgba(0,0,0,0.8)"; ctx.strokeText(text, size / 2, photo.height - size / 2);
+    ctx.fillStyle = "#fff"; ctx.fillText(text, size / 2, photo.height - size / 2);
+  }
   out.toBlob((blob) => {
     if (!blob) return;
     const a = document.createElement("a"), d = new Date(), p = (n) => String(n).padStart(2, "0");

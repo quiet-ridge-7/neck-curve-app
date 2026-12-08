@@ -1,5 +1,5 @@
 // neck_test.mjs — 首の後ろの線の取り出しと、曲がりの計算の試験(作り物の形。本物の写真は使わない)。  実行: node neck_test.mjs
-import { NECK, guideShape, searchRegion, cropPlan, maskReader, backContour, smoothLine, curveMetrics, analyzeNeck, resultTexts } from "./neck.mjs";
+import { NECK, guideShape, searchRegion, cropPlan, maskReader, backContour, smoothLine, curveMetrics, analyzeNeck, resultTexts, vertebraMarks } from "./neck.mjs";
 
 const failures = [];
 const check = (name, cond, detail = "") => { console.log((cond ? "OK " : "NG ") + name + (cond ? "" : "  <- " + detail)); if (!cond) failures.push(name); };
@@ -80,6 +80,18 @@ for (const facing of ["left", "right"]) {
   check("N13 点が 6つ未満なら、数字は出さない", curveMetrics([{ x: 0, y: 0 }, { x: 0, y: 30 }], "left") === null && resultTexts(null).verdict === "撮影していません" && NECK.minFound === 0.7);
   const t = resultTexts(withGray);
   check("N14 数字の文字: くぼみは %、高さは上から %、傾きは度", /^くぼみ \d+\.\d %$/.test(t.depth) && /^上から \d+ %$/.test(t.at) && /^[+-]\d+\.\d 度$/.test(t.tilt) && /^\d+ %$/.test(t.found), JSON.stringify(t));
+}
+// ---- C1〜C7 の目安 ----
+{
+  const line = [{ x: 0, y: 0 }, { x: 0, y: 10 }, { x: 0, y: 50 }, { x: 0, y: 60 }], m = vertebraMarks(line);
+  check("V1 7つで、C1 が上の端、C7 が下の端。点の間隔がそろっていなくても、長さで6等分", m.map((p) => p.label).join() === "C1,C2,C3,C4,C5,C6,C7" && m.every((p, i) => near(p.y, i * 10, 1e-9) && near(p.x, 0, 1e-9)), JSON.stringify(m));
+  const slant = vertebraMarks([{ x: 0, y: 0 }, { x: 30, y: 40 }, { x: 0, y: 80 }]);
+  const steps = slant.slice(1).map((p, i) => Math.hypot(p.x - slant[i].x, p.y - slant[i].y));
+  check("V2 曲がった線では、線の上に置く(真ん中の C4 は、いちばん出た所)", near(slant[3].x, 30, 1e-9) && near(slant[3].y, 40, 1e-9) && steps.every((d) => near(d, 50 / 3, 1e-9)), JSON.stringify(steps));
+  check("V3 点が足りない・長さがない時は、番号を出さない", vertebraMarks([]).length === 0 && vertebraMarks([{ x: 1, y: 1 }]).length === 0 && vertebraMarks([{ x: 1, y: 1 }, { x: 1, y: 1 }]).length === 0);
+  const reg = { rows: Array.from({ length: 40 }, (_, i) => 100 + i * 5) }, straight = reg.rows.map((y) => ({ x: 300, y }));
+  const good = analyzeNeck(straight, reg, 1280, 720, "left"), bad = analyzeNeck(straight.slice(0, 10), reg, 1280, 720, "left");
+  check("V4 線が取れた時だけ、番号が付く。取れなかった時(ok でない)は、付けない", good.ok && good.marks.length === 7 && !bad.ok && bad.marks.length === 0, JSON.stringify([good.marks.length, bad.marks.length]));
 }
 console.log(failures.length ? "\n失敗: " + failures.length : "\nすべて OK");
 process.exit(failures.length ? 1 : 0);

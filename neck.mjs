@@ -134,6 +134,22 @@ export function curveMetrics(points, facing) {
   };
 }
 
+// 頸椎の番号の目安: 線の上の端から下の端まで、長さで6等分した所に C1〜C7 を置く。★ 骨の位置を測った物ではない
+export function vertebraMarks(points) {
+  if (!points || points.length < 2) return [];
+  const len = [0];
+  for (let i = 1; i < points.length; i++) len.push(len[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
+  const total = len[len.length - 1];
+  if (!(total > 0)) return [];
+  let i = 1;
+  return Array.from({ length: 7 }, (_, k) => {
+    const s = (total * k) / 6;
+    while (i < points.length - 1 && len[i] < s) i++;
+    const a = points[i - 1], b = points[i], t = (s - len[i - 1]) / (len[i] - len[i - 1] || 1);
+    return { label: "C" + (k + 1), x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+  });
+}
+
 // 全体: 点が足りない・ガタガタの時は ok = false(理由つき)。 points はなめらかにした線
 export function analyzeNeck(rawPoints, region, W, H, facing, opt = NECK) {
   const U = Math.min(W, H), found = region.rows.length ? rawPoints.length / region.rows.length : 0;
@@ -142,7 +158,7 @@ export function analyzeNeck(rawPoints, region, W, H, facing, opt = NECK) {
   const jumpRate = rawPoints.length > 1 ? jumps / (rawPoints.length - 1) : 0;
   const points = smoothLine(rawPoints), m = curveMetrics(points, facing);
   const reason = !m || found < opt.minFound ? "few" : jumpRate > opt.maxJumps ? "rough" : null;
-  return { ok: !reason, reason, found, jumpRate, points, metrics: m };
+  return { ok: !reason, reason, found, jumpRate, points, metrics: m, marks: reason ? [] : vertebraMarks(points) };
 }
 
 export const REASON_TEXT = {

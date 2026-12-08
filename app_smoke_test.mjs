@@ -150,6 +150,8 @@ try {
   const green = await pixels([61, 220, 132]), yellow = await pixels([255, 213, 79]);
   check("B8 写真の上に、緑の線と、黄色の深さの印が描かれる", green > 200 && yellow > 30, JSON.stringify([green, yellow]));
   const frozen = await ev(`document.getElementById("view").toDataURL().length`); await sleep(400);
+  const blue = await ev(`(() => { const c = document.getElementById("overlay"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && Math.abs(d[i] - 64) < 30 && Math.abs(d[i + 1] - 196) < 30 && d[i + 2] > 225) n++; return n; })()`);
+  check("B8b C1〜C7 の目安が、線の上に付く(水色)。画面に「目安です」の文", r.marks.map((p) => p.label).join() === "C1,C2,C3,C4,C5,C6,C7" && r.marks.every((p, i) => !i || p.y > r.marks[i - 1].y) && blue > 200 && /C1〜C7 は目安です/.test(await text("#result")), JSON.stringify([r.marks.length, blue]));
   check("B9 結果の画面では、写真は止まっている", (await ev(`document.getElementById("view").toDataURL().length`)) === frozen);
   check("B10 「保存」を押すまで、何も保存しない", (await ev(`window.__saved.length`)) === 0);
   await click("save"); await sleep(800);
