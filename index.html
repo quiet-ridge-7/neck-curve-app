@@ -37,6 +37,7 @@
       </select>
       <button id="flip" type="button" class="sub">カメラを切り替える</button>
       <label class="check"><input id="auto" type="checkbox" checked>横顔が1秒続いたら自動で撮る</label>
+      <label class="check"><input id="pose" type="checkbox" checked>姿勢の点を表示する(試し)</label>
     </div>
     <div id="judgeBox">
       <p id="judge" class="judge">横顔の判定: —</p>
@@ -51,6 +52,11 @@
       </div>
     </div>
     <p id="status" class="note">カメラを準備しています</p>
+    <div id="poseBox">
+      <p id="poseHead" class="note">姿勢の部品を準備しています</p>
+      <ul id="poseList"></ul>
+      <p class="note">桃色の点です。塗った点は「見え具合」が 50% 以上、輪だけの点はそれより低い(部品の推定)。見え具合は部品が出す数字で、位置の正しさではありません。今は表示だけで、向きの判定や測定には使っていません。</p>
+    </div>
     <section id="result" hidden>
       <p id="verdict" class="verdict">撮影していません</p>
       <dl>

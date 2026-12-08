@@ -26,6 +26,8 @@ button:disabled, select:disabled { opacity: 0.45; cursor: default; }
 .judge.ok { border-color: var(--ok); color: var(--ok); }
 #checks { list-style: none; margin: 4px 0 8px; padding: 0 4px; font-size: 13px; color: var(--sub); }
 #checks li.ok { color: var(--ok); }
+#poseList { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0 0 4px; padding: 0; font-size: 13px; color: var(--sub); }
+#poseList li.ok { color: var(--text); }
 .verdict { margin: 8px 0; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-weight: bold; }
 .verdict.ok { border-color: var(--ok); }
 .verdict.ng { border-color: var(--ng); color: var(--ng); }

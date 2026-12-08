@@ -25,6 +25,15 @@
               (Google のモデルカードでの、最終確認が必要です)
    変更     : そのまま、コピーして、使っています(変更していません)
 
+4. 姿勢のモデル(Pose Landmarker lite)
+   ファイル : models/pose_landmarker/pose_landmarker_lite.task
+   提供     : Google MediaPipe(配布: huggingface.co の litert-community)
+   入手     : 2026-12-08。大きさ 5,777,746 バイト
+   SHA-256  : 59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a
+   ライセンス: Apache License, Version 2.0(配布ページの表示)
+              (公開する前に、モデルカードでの最終確認が必要です)
+   変更     : そのまま、使っています(変更していません)
+
 このアプリの、その他の部分(index.html、app.js、neck.mjs など)は、
 このアプリの作者が、書いた物です。
 

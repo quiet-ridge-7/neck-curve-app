@@ -95,6 +95,13 @@ try {
       const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.4 })); lm[234] = { x: 0.4, y: 0.4 }; lm[454] = { x: 0.6, y: 0.4 }; lm[1] = { x: 0.5 - 0.1 * Number(t), y: 0.4 };
       return { faceLandmarks: [lm] };
     } };
+    if (location.search.includes("seg=fake")) window.__POSE_FAKE__ = () => {
+      if (window.__nopose) return null;
+      const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 1.4, visibility: 0.1 }));
+      const set = (i, x, y, v) => { lm[i] = { x, y, visibility: v }; };
+      set(0, 0.38, 0.30, 0.99); set(2, 0.41, 0.26, 0.97); set(5, 0.42, 0.26, 0.4); set(7, 0.50, 0.29, 0.92); set(8, 0.52, 0.31, 0.2); set(9, 0.40, 0.37, 0.9); set(10, 0.41, 0.37, 0.4); set(11, 0.50, 0.74, 0.9); set(12, 0.55, 0.74, 0.3);
+      return lm;
+    };
     if (location.search.includes("gum=deny")) navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error("deny"), { name: "NotAllowedError" }));
     window.__saved = []; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) { window.__saved.push(this.download); return; } return click.call(this); };
   ` });
@@ -123,6 +130,14 @@ try {
   const real = (await st()).result;
   check("A5 本物の部品で撮影しても、エラーなく、結果の画面になる(絵の人なので、取れるかどうかは問わない)", (await st()).phase === "result" && !(await hidden("result")) && pageErrors.length === 0, pageErrors.join(" | "));
   console.log("   (参考: 絵の人を、本物の部品で測った結果: ok=" + real.ok + " 線が取れた割合=" + Math.round(real.found * 100) + "%" + (real.metrics ? " くぼみ=" + real.metrics.depthPct.toFixed(1) + "%" : "") + ")");
+
+  await load("?gum=neck");
+  await ready();
+  await waitFor(`window.__neck().poseReady`, "姿勢の部品", 60000);
+  await sleep(1500);
+  await shoot("0");
+  check("A6 本物の姿勢の部品が読み込めて、映像と写真で、エラーなく動く", pageErrors.length === 0 && /^姿勢の点: /.test(await text("#poseHead")), pageErrors.join(" | ") + (await text("#poseHead")));
+  console.log("   (参考: 絵の人を、本物の姿勢の部品にかけた結果: " + (await text("#poseHead")) + ")");
 
   // ---- B. 偽の切り分けで、流れと数字 ----
   await load("?gum=neck&seg=fake");
@@ -221,6 +236,22 @@ try {
   const real2 = (await st()).profile;
   check("D9 本物の部品でも、正面の形の絵は「まだ」", !real2.ok, JSON.stringify(real2));
   console.log("   (参考: 本物の部品 横=" + real1.checks.map((c) => c.value).join(" | ") + " / 正面=" + real2.checks.map((c) => c.value).join(" | ") + ")");
+
+  // ---- F. 姿勢の点の表示 ----
+  await load("?gum=neck&seg=fake");
+  await ready();
+  await waitFor(`window.__neck().pose.length === 33`, "姿勢の点");
+  await sleep(300);
+  check("F1 映像の上に、姿勢の点(桃色)が出る。一覧に、顔と肩の9点の見え具合と、ほかの点の数", (await pixels([255, 64, 129])) > 150 && (await ev(`document.querySelectorAll("#poseList li").length`)) === 10 && /鼻 — 見え具合 99 %/.test(await text("#poseList")) && /右耳 — 見え具合 20 %/.test(await text("#poseList")), await text("#poseList"));
+  await shoot("0");
+  const f2 = await st();
+  check("F2 撮った写真にも点が出る。首の線の測定は、前と同じ(くぼみ 11.1% ± 2)", f2.pose.length === 33 && (await pixels([255, 64, 129])) > 150 && f2.result.ok && Math.abs(f2.result.metrics.depthPct - 11.1) < 2);
+  await click("again"); await sleep(300);
+  await ev(`window.__nopose = true; true`); await sleep(600);
+  check("F3 体が見つからない時は、そう書いて、点を出さない", /体が見つかりません/.test(await text("#poseHead")) && (await pixels([255, 64, 129])) === 0 && (await ev(`document.querySelectorAll("#poseList li").length`)) === 0);
+  await ev(`window.__nopose = false; true`);
+  await click("pose"); await sleep(600);
+  check("F4 チェックを外すと、点と一覧が消える", (await st()).pose.length === 0 && (await pixels([255, 64, 129])) === 0 && (await hidden("poseBox")));
 
   // ---- E. 自動撮影 ----
   // 最初に OK になった時刻と、撮れた時刻を、画面の中で記録する

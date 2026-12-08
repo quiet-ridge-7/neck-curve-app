@@ -3,15 +3,17 @@ import { guideShape, searchRegion, cropPlan, maskReader, backContour, analyzeNec
 import { createSegmenter } from "./segment_setup.mjs";
 import { judgeFromMask, faceTurn, stepHold, AUTO } from "./profile.mjs";
 import { createFaceLandmarker } from "./face_setup.mjs";
+import { createPose } from "./pose_setup.mjs";
+import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-4";
+export const VERSION = "N1-5";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
 const photo = document.createElement("canvas"), pctx = photo.getContext("2d", { willReadFrequently: true });
 const crop = document.createElement("canvas"), cctx = crop.getContext("2d", { willReadFrequently: true });
 // phase: live(映像)→ count(タイマー)→ busy(線を探す)→ result(結果)
-const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, countEnd: 0, lastBeep: 0, result: null, region: null, face: null, profile: null, autoFacing: null, judgeAt: 0, hold: null };
+const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, countEnd: 0, lastBeep: 0, result: null, region: null, face: null, profile: null, autoFacing: null, judgeAt: 0, hold: null, pose: null, posePoints: [], poseError: false };
 let audio = null;
 
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -54,6 +56,47 @@ async function loadFace() {
   catch (e) { console.error(e); state.segText += " / 顔の部品の準備に失敗しました"; showStatus(); }
 }
 
+async function loadPose() {
+  try { state.pose = window.__POSE_FAKE__ || (await createPose()); }
+  catch (e) { console.error(e); state.poseError = true; }
+  showPose();
+}
+
+// ---- 姿勢の点(今は表示だけ。判定と測定には使わない) ----
+function runPose(source, W, H) {
+  try { state.posePoints = state.pose && $("pose").checked ? posePoints(state.pose(source), W, H) : []; }
+  catch (e) { console.error(e); state.posePoints = []; }
+}
+function showPose() {
+  $("poseBox").hidden = !$("pose").checked;
+  const s = state.pose ? poseSummary(state.posePoints) : { head: state.poseError ? "姿勢の部品の準備に失敗しました" : "姿勢の部品を準備しています", rows: [] };
+  setText("poseHead", s.head);
+  const list = $("poseList");
+  while (list.children.length > s.rows.length) list.lastChild.remove();
+  s.rows.forEach((row, i) => {
+    const li = list.children[i] || list.appendChild(document.createElement("li"));
+    if (li.textContent !== row.text) li.textContent = row.text;
+    li.className = row.ok ? "ok" : "";
+  });
+}
+// 塗った点 = 見え具合が高い。輪だけ = 低い(部品の推定)。flip は drawResult と同じ
+function drawPose(ctx, k, flip) {
+  if (!$("pose").checked) return;
+  ctx.save();
+  ctx.font = "bold " + (11 * k).toFixed(1) + "px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const p of state.posePoints) {
+    if (!p.shown) continue;
+    ctx.fillStyle = ctx.strokeStyle = "#ff4081"; ctx.lineWidth = 1.5 * k;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 4 * k, 0, 2 * Math.PI);
+    if (p.sure) ctx.fill(); else ctx.stroke();
+    if (!p.label) continue;
+    ctx.save(); ctx.translate(p.x, p.y + (p.name.startsWith("右") ? 12 : -12) * k); if (flip) ctx.scale(-1, 1);
+    ctx.lineWidth = 3 * k; ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.strokeText(p.label, 0, 0); ctx.fillStyle = "#fff"; ctx.fillText(p.label, 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 // ---- 横顔の判定(映像の間、0.2秒ごと) ----
 // 写真や映像から、切り分けに渡す画像を作って、切り分ける
 function maskOf(source, W, H) {
@@ -71,6 +114,7 @@ function judgeNow(now, W, H) {
     state.profile = judgeFromMask(mask, W, H, turn, !!state.face);
     if (state.profile.facing) state.autoFacing = state.profile.facing;
   } catch (e) { console.error(e); state.profile = null; }
+  runPose(view, W, H); showPose();
   // 自動撮影: 映像を見ている時だけ(タイマー中は、タイマーに任せる)。OK が 1秒続いたら撮る
   const before = state.hold;
   state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now) : null;
@@ -117,6 +161,7 @@ function drawGuide() {
   octx.beginPath(); octx.ellipse(g.head.x, g.head.y, g.head.rx, g.head.ry, 0, 0, 2 * Math.PI); octx.stroke();
   for (const line of g.lines) { octx.beginPath(); line.forEach((p, i) => (i ? octx.lineTo(p.x, p.y) : octx.moveTo(p.x, p.y))); octx.stroke(); }
   octx.setLineDash([]);
+  drawPose(octx, k, mirrored());
 }
 
 // ---- 撮った写真の上に、結果の線を描く ----
@@ -155,7 +200,7 @@ function updateButtons() {
   $("shoot").disabled = !state.segment || !video.videoWidth;
   $("cancel").hidden = p !== "count";
   $("again").hidden = p !== "result";
-  for (const id of ["facing", "timer", "flip", "auto"]) $(id).disabled = p !== "live";
+  for (const id of ["facing", "timer", "flip", "auto", "pose"]) $(id).disabled = p !== "live";
   $("result").hidden = p !== "result";
   $("judgeBox").hidden = p !== "live" && p !== "count";
   $("count").hidden = p !== "count";
@@ -199,6 +244,8 @@ function analyze() {
   vctx.drawImage(photo, 0, 0);
   octx.clearRect(0, 0, W, H);
   drawResult(octx, r, W / Math.max(1, overlay.clientWidth), mirrored());
+  runPose(photo, W, H); showPose();   // 撮った写真そのものの点を出す
+  drawPose(octx, W / Math.max(1, overlay.clientWidth), mirrored());
   const t = resultTexts(r);
   setText("verdict", t.verdict); $("verdict").className = "verdict " + (r.ok ? "ok" : "ng");
   setText("nDepth", t.depth); setText("nAt", t.at); setText("nTilt", t.tilt); setText("nFound", t.found); setText("nFacing", r.facingText);
@@ -206,7 +253,7 @@ function analyze() {
   updateButtons();
 }
 function backToLive(why = "") {
-  state.phase = "live"; state.result = null; state.profile = null; state.hold = null; showChecks(); updateButtons();
+  state.phase = "live"; state.result = null; state.profile = null; state.hold = null; state.posePoints = []; showChecks(); showPose(); updateButtons();
   if (why) setText("guide", why);
 }
 function savePhoto() {
@@ -216,6 +263,7 @@ function savePhoto() {
   const ctx = out.getContext("2d");
   ctx.drawImage(photo, 0, 0);
   drawResult(ctx, state.result, photo.width / 600);
+  drawPose(ctx, photo.width / 600, false);
   if (state.result?.marks?.length) {   // 保存した写真だけを見ても、分かるように
     const size = Math.max(12, Math.round(photo.width / 45)), text = "C1〜C7 は目安です(骨の位置ではありません)";
     ctx.font = size + "px sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
@@ -262,12 +310,14 @@ $("shoot").addEventListener("click", startShoot);
 $("auto").checked = new URLSearchParams(location.search).get("auto") !== "0";   // ?auto=0 は、自動撮影を切って始める
 $("auto").addEventListener("change", () => { state.hold = null; showChecks(); });
 document.addEventListener("pointerdown", readyAudio);
+$("pose").addEventListener("change", () => { if (!$("pose").checked) state.posePoints = []; showPose(); });
 $("cancel").addEventListener("click", () => backToLive("中止しました"));
 $("again").addEventListener("click", () => backToLive());
 $("save").addEventListener("click", savePhoto);
-$("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; state.autoFacing = null; state.profile = null; state.hold = null; showChecks(); startCamera(); });
+$("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; state.autoFacing = null; state.profile = null; state.hold = null; state.posePoints = []; showChecks(); showPose(); startCamera(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && state.phase === "count") backToLive("画面が隠れたので、中止しました"); });
 window.__neck = () => ({
+  poseReady: !!state.pose, pose: state.posePoints.map((p) => ({ i: p.i, name: p.name, x: p.x, y: p.y, v: p.v, shown: p.shown })),
   phase: state.phase, ready: !!state.segment, faceReady: !!state.face, autoFacing: state.autoFacing,
   profile: state.profile && { ok: state.profile.ok, facing: state.profile.facing, checks: state.profile.checks.map((c) => ({ id: c.id, ok: c.ok, value: c.value })) }, facingMode: state.facingMode, imageFacing: imageFacing(),
   result: state.result && JSON.parse(JSON.stringify(state.result)), region: state.region && { y0: state.region.y0, y1: state.region.y1, from: state.region.from, to: state.region.to },
@@ -276,4 +326,5 @@ $("version").textContent = "版: " + VERSION;
 showStatus(); updateButtons();
 requestAnimationFrame(loop);
 startCamera();
-loadSegmenter().then(loadFace);
+showPose();
+loadSegmenter().then(loadFace).then(loadPose);

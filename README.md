@@ -38,6 +38,9 @@
 
 **首の骨の位置を測った物ではありません**。写真に骨は写りません。線の上下の端はガイドの位置で決まるので、番号の位置も、ガイドとの合わせ方で変わります。
 
+## 姿勢の点の表示(N1-5、試し)
+MediaPipe の姿勢の部品(Pose Landmarker lite)が返す点を、映像と撮った写真に桃色で出します。顔と肩の9点は、一覧に「見え具合」も出します。左右は本人の左右です。**今は表示だけ**で、向きの判定や測定には使いません。保存する写真にも点が入ります(チェックを外すと入りません)。
+
 ## 仕組み
 - 呼吸のアプリで使っている「人と背景を切り分ける部品」(MediaPipe の Selfie Segmenter、横長)を、頭から肩の範囲に使います(新しいダウンロードはしていません)。
 - ガイドの首の高さで、首の中から後ろへ見て、背景に変わる所を取り、明るさの境目に合わせてから、なめらかにします。
@@ -50,13 +53,15 @@
 - `face_setup.mjs`、`models/face_landmarker.task` — 顔の点の部品(目の動きのアプリから、コピーしました)
 - `app.js`、`index.html`、`style.css` — 画面
 - `segment_setup.mjs`、`lib/mediapipe/`、`models/selfie_segmenter/` — 切り分けの部品
-- `neck_test.mjs`、`profile_test.mjs`(計算の試験)、`app_smoke_test.mjs`(画面の試験)
+- `pose_setup.mjs`、`models/pose_landmarker/`、`pose.mjs` — 姿勢の部品と、点の整理
+- `neck_test.mjs`、`profile_test.mjs`、`pose_test.mjs`(計算の試験)、`app_smoke_test.mjs`(画面の試験)
 - `serve.py`、`run.bat`(ポート 8793)、`licenses.txt`
 
 ## 試験
 ```
 node neck_test.mjs
 node profile_test.mjs
+node pose_test.mjs
 node app_smoke_test.mjs
 ```
 どちらも、**絵で描いた形**を使います。本物の部品でも、絵の人の線が取れること(くぼみ 約10.5%、絵の値は 11.1%)は確かめました。ポートは 8794 と 9349 です。
