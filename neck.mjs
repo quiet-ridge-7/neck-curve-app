@@ -134,20 +134,37 @@ export function curveMetrics(points, facing) {
   };
 }
 
-// 頸椎の番号の目安: 線の上の端から下の端まで、長さで6等分した所に C1〜C7 を置く。★ 骨の位置を測った物ではない
-export function vertebraMarks(points) {
-  if (!points || points.length < 2) return [];
-  const len = [0];
-  for (let i = 1; i < points.length; i++) len.push(len[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
-  const total = len[len.length - 1];
-  if (!(total > 0)) return [];
-  let i = 1;
-  return Array.from({ length: 7 }, (_, k) => {
-    const s = (total * k) / 6;
-    while (i < points.length - 1 && len[i] < s) i++;
-    const a = points[i - 1], b = points[i], t = (s - len[i - 1]) / (len[i] - len[i - 1] || 1);
-    return { label: "C" + (k + 1), x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-  });
+// ---- C1〜C7 の目安 ★ 骨の位置を測った物ではない ----
+// 手前の耳の高さ(p1)と、手前の肩の高さ(p12)の間を11等分し、p3 を C1、p9 を C7 にする。横は、首の後ろの輪郭
+// 手前 = 写真で左向きなら本人の左、右向きなら本人の右。 landmarks: 姿勢の部品の点(x, y は 0〜1)
+export function earShoulder(landmarks, W, H, facing) {
+  const [e, s, name] = facing === "left" ? [7, 11, "左"] : [8, 12, "右"];
+  const at = (p) => (p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 ? { x: p.x * W, y: p.y * H } : null);
+  const ear = at(landmarks?.[e]), shoulder = at(landmarks?.[s]);
+  return ear && shoulder && shoulder.y > ear.y ? { ear, shoulder, name } : null;
+}
+export const markLevels = (es) => Array.from({ length: 12 }, (_, i) => ({ p: i + 1, y: es.ear.y + ((es.shoulder.y - es.ear.y) * i) / 11 }));
+
+// 輪郭の線(上から下)の、高さ y の x。その高さの近くに点が無ければ null
+function xAt(line, y, near) {
+  const i = line.findIndex((p) => p.y >= y);
+  if (i < 0) return line.length && y - line[line.length - 1].y <= near ? line[line.length - 1].x : null;
+  if (i === 0 || line[i].y === y) return line[i].y - y <= near ? line[i].x : null;
+  const a = line[i - 1], b = line[i];
+  return b.y - a.y <= 2 * near ? a.x + ((b.x - a.x) * (y - a.y)) / (b.y - a.y) : null;
+}
+
+// 高さごとに、耳と肩を結んだ線の上(首の中)から後ろへ見て、輪郭を取る。輪郭が取れない高さの番号は、出さない
+export function vertebraMarks(read, es, W, H, facing, { gray = null, maskStep = 4 } = {}, opt = NECK) {
+  const U = Math.min(W, H), step = Math.max(2, Math.round(U / 220)), back = -frontSign(facing), levels = markLevels(es);
+  const clampX = (x) => Math.max(0, Math.min(W - 1, Math.round(x)));
+  const raw = [];
+  for (let y = Math.round(levels[1].y); y <= Math.min(H - 1, levels[9].y + step); y += step) {   // p2〜p10(端をなめらかにするため、少し広く)
+    const t = (y - es.ear.y) / (es.shoulder.y - es.ear.y), from = clampX(es.ear.x + (es.shoulder.x - es.ear.x) * t);
+    raw.push(...backContour(read, { rows: [y], from, to: clampX(from + back * (opt.endX * U)) }, W, H, { gray, maskStep }, opt));
+  }
+  const line = smoothLine(raw);
+  return levels.slice(2, 9).map((l, k) => ({ label: "C" + (k + 1), y: l.y, x: xAt(line, l.y, 2 * step) })).filter((m) => m.x !== null);
 }
 
 // 全体: 点が足りない・ガタガタの時は ok = false(理由つき)。 points はなめらかにした線
@@ -158,7 +175,7 @@ export function analyzeNeck(rawPoints, region, W, H, facing, opt = NECK) {
   const jumpRate = rawPoints.length > 1 ? jumps / (rawPoints.length - 1) : 0;
   const points = smoothLine(rawPoints), m = curveMetrics(points, facing);
   const reason = !m || found < opt.minFound ? "few" : jumpRate > opt.maxJumps ? "rough" : null;
-  return { ok: !reason, reason, found, jumpRate, points, metrics: m, marks: reason ? [] : vertebraMarks(points) };
+  return { ok: !reason, reason, found, jumpRate, points, metrics: m };
 }
 
 export const REASON_TEXT = {

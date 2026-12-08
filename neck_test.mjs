@@ -1,5 +1,5 @@
 // neck_test.mjs — 首の後ろの線の取り出しと、曲がりの計算の試験(作り物の形。本物の写真は使わない)。  実行: node neck_test.mjs
-import { NECK, guideShape, searchRegion, cropPlan, maskReader, backContour, smoothLine, curveMetrics, analyzeNeck, resultTexts, vertebraMarks } from "./neck.mjs";
+import { NECK, guideShape, searchRegion, cropPlan, maskReader, backContour, smoothLine, curveMetrics, analyzeNeck, resultTexts, vertebraMarks, earShoulder, markLevels } from "./neck.mjs";
 
 const failures = [];
 const check = (name, cond, detail = "") => { console.log((cond ? "OK " : "NG ") + name + (cond ? "" : "  <- " + detail)); if (!cond) failures.push(name); };
@@ -83,15 +83,23 @@ for (const facing of ["left", "right"]) {
 }
 // ---- C1〜C7 の目安 ----
 {
-  const line = [{ x: 0, y: 0 }, { x: 0, y: 10 }, { x: 0, y: 50 }, { x: 0, y: 60 }], m = vertebraMarks(line);
-  check("V1 7つで、C1 が上の端、C7 が下の端。点の間隔がそろっていなくても、長さで6等分", m.map((p) => p.label).join() === "C1,C2,C3,C4,C5,C6,C7" && m.every((p, i) => near(p.y, i * 10, 1e-9) && near(p.x, 0, 1e-9)), JSON.stringify(m));
-  const slant = vertebraMarks([{ x: 0, y: 0 }, { x: 30, y: 40 }, { x: 0, y: 80 }]);
-  const steps = slant.slice(1).map((p, i) => Math.hypot(p.x - slant[i].x, p.y - slant[i].y));
-  check("V2 曲がった線では、線の上に置く(真ん中の C4 は、いちばん出た所)", near(slant[3].x, 30, 1e-9) && near(slant[3].y, 40, 1e-9) && steps.every((d) => near(d, 50 / 3, 1e-9)), JSON.stringify(steps));
-  check("V3 点が足りない・長さがない時は、番号を出さない", vertebraMarks([]).length === 0 && vertebraMarks([{ x: 1, y: 1 }]).length === 0 && vertebraMarks([{ x: 1, y: 1 }, { x: 1, y: 1 }]).length === 0);
-  const reg = { rows: Array.from({ length: 40 }, (_, i) => 100 + i * 5) }, straight = reg.rows.map((y) => ({ x: 300, y }));
-  const good = analyzeNeck(straight, reg, 1280, 720, "left"), bad = analyzeNeck(straight.slice(0, 10), reg, 1280, 720, "left");
-  check("V4 線が取れた時だけ、番号が付く。取れなかった時(ok でない)は、付けない", good.ok && good.marks.length === 7 && !bad.ok && bad.marks.length === 0, JSON.stringify([good.marks.length, bad.marks.length]));
+  const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5 }));
+  lm[7] = { x: 0.50, y: 0.25 }; lm[11] = { x: 0.52, y: 0.75 }; lm[8] = { x: 0.40, y: 0.30 }; lm[12] = { x: 0.40, y: 0.80 };
+  const L = earShoulder(lm, 1000, 660, "left"), R = earShoulder(lm, 1000, 660, "right");
+  check("V1 手前の耳と肩: 左向きは本人の左、右向きは本人の右", L.name === "左" && L.ear.x === 500 && L.shoulder.x === 520 && R.name === "右" && R.ear.x === 400, JSON.stringify([L, R]));
+  const es = { ear: { x: 500, y: 100 }, shoulder: { x: 500, y: 430 } }, p = markLevels(es);
+  check("V2 耳(p1)から肩(p12)までを11等分: 30 ずつ", p.length === 12 && p[0].y === 100 && p[11].y === 430 && p.every((q, i) => q.p === i + 1 && near(q.y, 100 + 30 * i, 1e-9)));
+  // 左向きの人: 首の中は x = 440〜背中の線。背中の線は斜め
+  const backAt = (y) => 580 + 0.2 * (y - 100), read = (x, y) => (x >= 440 && x <= backAt(y) ? 1 : 0);
+  const m = vertebraMarks(read, es, 1000, 660, "left");
+  check("V3 p3 が C1、p9 が C7。横は首の後ろの輪郭の上", m.map((q) => q.label).join() === "C1,C2,C3,C4,C5,C6,C7" && near(m[0].y, 160, 1e-9) && near(m[6].y, 340, 1e-9) && m.every((q) => near(q.x, backAt(q.y), 2)), JSON.stringify(m));
+  const mirror = vertebraMarks((x, y) => read(1000 - x, y), es, 1000, 660, "right");
+  check("V4 右向きでは、左側の輪郭に置く", mirror.length === 7 && mirror.every((q) => near(q.x, 1000 - backAt(q.y), 2)), JSON.stringify(mirror));
+  const half = vertebraMarks((x, y) => (y < 250 ? read(x, y) : 0), es, 1000, 660, "left");
+  check("V5 輪郭が取れない高さの番号は、出さない(でっち上げない)", half.map((q) => q.label).join() === "C1,C2,C3,C4", JSON.stringify(half.map((q) => q.label)));
+  const bad = lm.map((q) => ({ ...q })); bad[11] = { x: 0.5, y: 1.2 };
+  const upside = lm.map((q) => ({ ...q })); upside[11] = { x: 0.5, y: 0.1 };
+  check("V6 点が無い、肩が画面の外、肩が耳より上、の時は出さない", earShoulder(null, 100, 100, "left") === null && earShoulder(bad, 100, 100, "left") === null && earShoulder(upside, 100, 100, "left") === null);
 }
 console.log(failures.length ? "\n失敗: " + failures.length : "\nすべて OK");
 process.exit(failures.length ? 1 : 0);

@@ -168,7 +168,7 @@ try {
   check("B8 写真の上に、緑の線と、黄色の深さの印が描かれる", green > 200 && yellow > 30, JSON.stringify([green, yellow]));
   const frozen = await ev(`document.getElementById("view").toDataURL().length`); await sleep(400);
   const blue = await ev(`(() => { const c = document.getElementById("overlay"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && Math.abs(d[i] - 64) < 30 && Math.abs(d[i + 1] - 196) < 30 && d[i + 2] > 225) n++; return n; })()`);
-  check("B8b C1〜C7 の目安が、線の上に付く(水色)。画面に「目安です」の文", r.marks.map((p) => p.label).join() === "C1,C2,C3,C4,C5,C6,C7" && r.marks.every((p, i) => !i || p.y > r.marks[i - 1].y) && blue > 200 && /C1〜C7 は目安です/.test(await text("#result")), JSON.stringify([r.marks.length, blue]));
+  check("B8b C1〜C7 の目安が、耳と肩の高さを11等分した p3〜p9 の輪郭に付く(水色)。画面に「目安です」の文", r.marks.map((p) => p.label).join() === "C1,C2,C3,C4,C5,C6,C7" && r.marks.every((p, i) => Math.abs(p.y - (0.29 * 720 + (0.45 * 720 * (i + 2)) / 11)) < 0.5 && p.x > 690 && p.x < 760) && /左耳と左肩の高さから$/.test(await text("#nMarks")) && blue > 200 && /C1〜C7 は目安です/.test(await text("#result")), JSON.stringify([r.marks.length, blue]));
   check("B9 結果の画面では、写真は止まっている", (await ev(`document.getElementById("view").toDataURL().length`)) === frozen);
   check("B10 「保存」を押すまで、何も保存しない", (await ev(`window.__saved.length`)) === 0);
   await click("save"); await sleep(800);
@@ -270,7 +270,7 @@ try {
   await click("again");
   await set("facing", "right");
   await shoot("0");
-  check("G4 向きを手で選べば、点が無くても測れる", (await st()).result.ok && (await st()).result.facing === "left" && /指定/.test(await text("#nFacing")), await text("#nFacing"));
+  check("G4 向きを手で選べば、点が無くても測れる。C1〜C7 は、耳と肩の点が無いので出さず、理由を出す", (await st()).result.ok && (await st()).result.facing === "left" && /指定/.test(await text("#nFacing")) && (await st()).result.marks.length === 0 && /耳と肩の点がありません/.test(await text("#nMarks")), (await text("#nFacing")) + " " + (await text("#nMarks")));
 
   // ---- E. 自動撮影 ----
   // 最初に OK になった時刻と、撮れた時刻を、画面の中で記録する

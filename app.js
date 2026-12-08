@@ -1,12 +1,12 @@
 // app.js — カメラ、ガイド、タイマー撮影、切り分け、結果の表示。計算は neck.mjs。
-import { guideShape, searchRegion, cropPlan, maskReader, backContour, analyzeNeck, resultTexts, frontSign } from "./neck.mjs";
+import { guideShape, searchRegion, cropPlan, maskReader, backContour, analyzeNeck, resultTexts, frontSign, earShoulder, vertebraMarks } from "./neck.mjs";
 import { createSegmenter } from "./segment_setup.mjs";
 import { judgeFromMask, faceTurn, stepHold, AUTO } from "./profile.mjs";
 import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-6";
+export const VERSION = "N1-7";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -178,13 +178,12 @@ function drawResult(ctx, r, k, flip = false) {
   ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5 * k; ctx.setLineDash([6 * k, 5 * k]); ctx.beginPath(); ctx.moveTo(m.top.x, m.top.y); ctx.lineTo(m.bottom.x, m.bottom.y); ctx.stroke(); ctx.setLineDash([]);
   ctx.strokeStyle = "#ffd54f"; ctx.lineWidth = 3 * k; ctx.beginPath(); ctx.moveTo(m.deepest.footX, m.deepest.footY); ctx.lineTo(m.deepest.x, m.deepest.y); ctx.stroke();
   ctx.fillStyle = "#ffd54f"; ctx.beginPath(); ctx.arc(m.deepest.x, m.deepest.y, 4 * k, 0, 2 * Math.PI); ctx.fill();
-  drawMarks(ctx, r, k, flip);
 }
 // C1〜C7 の目安: 線の上に点、首の後ろ側(体の外)に番号
 function drawMarks(ctx, r, k, flip) {
   if (!r.marks?.length) return;
   const back = -frontSign(r.facing), side = flip ? -back : back;
-  const gap = Math.hypot(r.marks[1].x - r.marks[0].x, r.marks[1].y - r.marks[0].y);
+  const gap = r.marks.length > 1 ? Math.abs(r.marks[1].y - r.marks[0].y) : 20 * k;
   const size = Math.min(13 * k, gap * 0.9);   // となりの番号と重ならない大きさ
   ctx.font = "bold " + size.toFixed(1) + "px sans-serif"; ctx.textBaseline = "middle"; ctx.textAlign = side > 0 ? "left" : "right";
   for (const p of r.marks) {
@@ -237,8 +236,12 @@ function analyze() {
     region = searchRegion(W, H, facing);
     const rgba = pctx.getImageData(0, 0, W, H).data, data = new Uint8ClampedArray(W * H);
     for (let i = 0; i < data.length; i++) data[i] = 0.3 * rgba[i * 4] + 0.59 * rgba[i * 4 + 1] + 0.11 * rgba[i * 4 + 2];
-    const raw = mask ? backContour(maskReader(mask, plan, W, H, facing), region, W, H, { gray: { data, w: W, h: H }, maskStep: plan.canvas.w / mask.w + 2 }) : [];
+    const read = mask ? maskReader(mask, plan, W, H, facing) : null, how2 = mask ? { gray: { data, w: W, h: H }, maskStep: plan.canvas.w / mask.w + 2 } : null;
+    const raw = read ? backContour(read, region, W, H, how2) : [];
     r = analyzeNeck(raw, region, W, H, facing);
+    const es = earShoulder(state.poseRaw, W, H, facing);   // C1〜C7 は、手前の耳と肩の高さから
+    r.marks = es && read ? vertebraMarks(read, es, W, H, facing, how2) : [];
+    r.markText = !es ? "出せません(手前の耳と肩の点がありません)" : r.marks.length === 7 ? es.name + "耳と" + es.name + "肩の高さから" : es.name + "耳と" + es.name + "肩の高さから。輪郭が取れず " + r.marks.length + " 個だけ";
   } catch (e) {
     if (!e.reason) console.error(e);
     r = { ok: false, reason: e.reason || "few", found: 0, points: [], metrics: null, marks: [] };
@@ -248,10 +251,11 @@ function analyze() {
   vctx.drawImage(photo, 0, 0);
   octx.clearRect(0, 0, W, H);
   drawResult(octx, r, W / Math.max(1, overlay.clientWidth), mirrored());
+  drawMarks(octx, r, W / Math.max(1, overlay.clientWidth), mirrored());
   drawPose(octx, W / Math.max(1, overlay.clientWidth), mirrored());
   const t = resultTexts(r);
   setText("verdict", t.verdict); $("verdict").className = "verdict " + (r.ok ? "ok" : "ng");
-  setText("nDepth", t.depth); setText("nAt", t.at); setText("nTilt", t.tilt); setText("nFound", t.found); setText("nFacing", r.facingText);
+  setText("nDepth", t.depth); setText("nAt", t.at); setText("nTilt", t.tilt); setText("nFound", t.found); setText("nFacing", r.facingText); setText("nMarks", r.markText || "—");
   setText("guide", r.ok ? "写真の上の緑の線が、首の後ろに沿っているか確かめてください" : "うまく取れませんでした。下の説明を見て、撮り直してください");
   updateButtons();
 }
@@ -266,6 +270,7 @@ function savePhoto() {
   const ctx = out.getContext("2d");
   ctx.drawImage(photo, 0, 0);
   drawResult(ctx, state.result, photo.width / 600);
+  drawMarks(ctx, state.result, photo.width / 600, false);
   drawPose(ctx, photo.width / 600, false);
   if (state.result?.marks?.length) {   // 保存した写真だけを見ても、分かるように
     const size = Math.max(12, Math.round(photo.width / 45)), text = "C1〜C7 は目安です(骨の位置ではありません)";
