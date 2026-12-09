@@ -6,7 +6,7 @@ import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-7";
+export const VERSION = "N1-8";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");

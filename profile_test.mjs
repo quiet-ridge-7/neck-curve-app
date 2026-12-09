@@ -54,7 +54,7 @@ for (const [W, H] of [[1280, 720], [720, 1280], [640, 480]]) {
   const L = poseFacing(face("left"), 1000, 200), R = poseFacing(face("right"), 1000, 200), F = poseFacing(face("front"), 1000, 200);
   check("P3d 鼻・目・口の平均 − 耳の平均 ÷ 頭の幅: 左向きはマイナス、右向きはプラス、正面は 0", L.facing === "left" && Math.abs(L.gap + 0.53) < 1e-9 && R.facing === "right" && Math.abs(R.gap - 0.53) < 1e-9 && F.facing === null && Math.abs(F.gap) < 1e-9, JSON.stringify([L, R, F]));
   const out = face("left"); out[0] = { x: -0.1, y: 0.3 };
-  check("P3e 差が頭の幅の 0.25 未満、鼻が画面の外、頭の幅が無い時は、分からない", poseFacing(face("left"), 1000, 500).facing === null && poseFacing(face("left"), 1000, 420).facing === "left" && poseFacing(out, 1000, 200).facing === null && poseFacing(face("left"), 1000, undefined).facing === null);
+  check("P3e 差が頭の幅の 0.1 未満、鼻が画面の外、頭の幅が無い時は、分からない", poseFacing(face("left"), 1000, 1200).facing === null && poseFacing(face("left"), 1000, 1000).facing === "left" && poseFacing(out, 1000, 200).facing === null && poseFacing(face("left"), 1000, undefined).facing === null);
   const n = judge(person("none"));
   check("P4 人がいない時は、「頭と肩が映っている」が NG", !n.ok && !n.checks[0].ok && /点線の中/.test(n.message), show(n));
   const front = judge(person("side"), 0.1), turned = judge(person("side"), -0.5), side = judge(person("side"), -0.85);
