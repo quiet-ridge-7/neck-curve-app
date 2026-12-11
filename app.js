@@ -1,12 +1,12 @@
 // app.js — カメラ、ガイド、タイマー撮影、切り分け、結果の表示。計算は neck.mjs。
-import { guideShape, searchRegion, cropPlan, maskReader, backContour, analyzeNeck, resultTexts, frontSign, earShoulder, vertebraMarks } from "./neck.mjs";
+import { guideShape, searchRegion, cropPlan, maskReader, backContour, markContour, marksOnLine, analyzeNeck, resultTexts, frontSign, earShoulder } from "./neck.mjs";
 import { createSegmenter } from "./segment_setup.mjs";
 import { judgeFromMask, faceTurn, stepHold, AUTO } from "./profile.mjs";
 import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-8";
+export const VERSION = "N1-9";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -233,14 +233,17 @@ function analyze() {
       if (!facing) throw Object.assign(new Error("顔の向きが分からない"), { reason: j.features ? "facing" : "few" });   // 人がいない時は「線が取れない」
       how = "自動: 鼻・目・口が耳より前。差 " + Math.abs(j.gap).toFixed(2);
     }
-    region = searchRegion(W, H, facing);
     const rgba = pctx.getImageData(0, 0, W, H).data, data = new Uint8ClampedArray(W * H);
     for (let i = 0; i < data.length; i++) data[i] = 0.3 * rgba[i * 4] + 0.59 * rgba[i * 4 + 1] + 0.11 * rgba[i * 4 + 2];
     const read = mask ? maskReader(mask, plan, W, H, facing) : null, how2 = mask ? { gray: { data, w: W, h: H }, maskStep: plan.canvas.w / mask.w + 2 } : null;
-    const raw = read ? backContour(read, region, W, H, how2) : [];
-    r = analyzeNeck(raw, region, W, H, facing);
     const es = earShoulder(state.poseRaw, W, H, facing);   // C1〜C7 は、手前の耳と肩の高さから
-    r.marks = es && read ? vertebraMarks(read, es, W, H, facing, how2) : [];
+    // 緑の線は、C1〜C7 と同じ線(C1〜C7 の高さ)。耳と肩の点が無い時だけ、ガイドの高さ
+    const along = es && read ? markContour(read, es, W, H, facing, how2) : null;
+    region = along ? along.region : searchRegion(W, H, facing);
+    const raw = along ? along.raw : read ? backContour(read, region, W, H, how2) : [];
+    r = analyzeNeck(raw, region, W, H, facing);
+    r.rangeText = along ? "C1〜C7 の高さ(" + es.name + "耳と" + es.name + "肩から)" : "ガイドの高さ(耳と肩の点が無いため)";
+    r.marks = along ? marksOnLine(r.points, es, W, H) : [];   // 緑の線の上に置く
     r.markText = !es ? "出せません(手前の耳と肩の点がありません)" : r.marks.length === 7 ? es.name + "耳と" + es.name + "肩の高さから" : es.name + "耳と" + es.name + "肩の高さから。輪郭が取れず " + r.marks.length + " 個だけ";
   } catch (e) {
     if (!e.reason) console.error(e);
@@ -255,7 +258,7 @@ function analyze() {
   drawPose(octx, W / Math.max(1, overlay.clientWidth), mirrored());
   const t = resultTexts(r);
   setText("verdict", t.verdict); $("verdict").className = "verdict " + (r.ok ? "ok" : "ng");
-  setText("nDepth", t.depth); setText("nAt", t.at); setText("nTilt", t.tilt); setText("nFound", t.found); setText("nFacing", r.facingText); setText("nMarks", r.markText || "—");
+  setText("nDepth", t.depth); setText("nAt", t.at); setText("nTilt", t.tilt); setText("nFound", t.found); setText("nFacing", r.facingText); setText("nMarks", r.markText || "—"); setText("nRange", r.rangeText || "—");
   setText("guide", r.ok ? "写真の上の緑の線が、首の後ろに沿っているか確かめてください" : "うまく取れませんでした。下の説明を見て、撮り直してください");
   updateButtons();
 }

@@ -99,7 +99,10 @@ try {
       if (window.__nopose || location.search.includes("nopose=1")) return null;
       const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 1.4, visibility: 0.1 }));
       const set = (i, x, y, v) => { lm[i] = { x, y, visibility: v }; };
-      set(0, 0.38, 0.30, 0.99); set(2, 0.41, 0.26, 0.97); set(5, 0.42, 0.26, 0.4); set(7, 0.50, 0.29, 0.92); set(8, 0.52, 0.31, 0.2); set(9, 0.40, 0.37, 0.9); set(10, 0.41, 0.37, 0.4); set(11, 0.50, 0.74, 0.9); set(12, 0.55, 0.74, 0.3);
+      // 耳と肩の高さは、C1(p3)〜C7(p9)が、絵の首の後ろの弓なり(y0〜y1)にちょうど重なる所
+      const H = location.search.includes("portrait=1") ? 1280 : 720, U = 720, y0 = Math.round(H / 2 - 0.05 * U), y1 = Math.round(H / 2 + 0.22 * U), d = (y1 - y0) / 6, earY = (y0 - 2 * d) / H, shY = (y0 + 9 * d) / H;
+      window.__levels = { earY, shY };
+      set(0, 0.38, 0.30, 0.99); set(2, 0.41, 0.26, 0.97); set(5, 0.42, 0.26, 0.4); set(7, 0.50, earY, 0.92); set(8, 0.52, earY + 0.02, 0.2); set(9, 0.40, 0.37, 0.9); set(10, 0.41, 0.37, 0.4); set(11, 0.50, shY, 0.9); set(12, 0.55, shY, 0.3);
       if (location.search.includes("front=1")) { set(0, 0.50, 0.30, 0.99); set(2, 0.52, 0.26, 0.97); set(5, 0.48, 0.26, 0.97); set(9, 0.51, 0.37, 0.9); set(10, 0.49, 0.37, 0.9); set(7, 0.57, 0.29, 0.92); set(8, 0.43, 0.29, 0.92); }
       if (window.__side === "right") for (const q of lm) q.x = 1 - q.x;
       return lm;
@@ -168,7 +171,12 @@ try {
   check("B8 写真の上に、緑の線と、黄色の深さの印が描かれる", green > 200 && yellow > 30, JSON.stringify([green, yellow]));
   const frozen = await ev(`document.getElementById("view").toDataURL().length`); await sleep(400);
   const blue = await ev(`(() => { const c = document.getElementById("overlay"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && Math.abs(d[i] - 64) < 30 && Math.abs(d[i + 1] - 196) < 30 && d[i + 2] > 225) n++; return n; })()`);
-  check("B8b C1〜C7 の目安が、耳と肩の高さを11等分した p3〜p9 の輪郭に付く(水色)。画面に「目安です」の文", r.marks.map((p) => p.label).join() === "C1,C2,C3,C4,C5,C6,C7" && r.marks.every((p, i) => Math.abs(p.y - (0.29 * 720 + (0.45 * 720 * (i + 2)) / 11)) < 0.5 && p.x > 690 && p.x < 760) && /左耳と左肩の高さから$/.test(await text("#nMarks")) && blue > 200 && /C1〜C7 は目安です/.test(await text("#result")), JSON.stringify([r.marks.length, blue]));
+  check("B8b C1〜C7 の目安が、耳と肩の高さを11等分した p3〜p9 の輪郭に付く(水色)。画面に「目安です」の文", r.marks.map((p) => p.label).join() === "C1,C2,C3,C4,C5,C6,C7" && r.marks.every((p, i) => Math.abs(p.y - (324 + (194 * i) / 6)) < 0.5 && p.x > 690 && p.x < 760) && /左耳と左肩の高さから$/.test(await text("#nMarks")) && blue > 200 && /C1〜C7 は目安です/.test(await text("#result")), JSON.stringify([r.marks.length, blue]));
+  {
+    const ys = r.points.map((p) => p.y), c1 = r.marks[0], c7 = r.marks[6];
+    const onLine = r.marks.every((m) => Math.abs(m.x - r.points.reduce((a, b) => (Math.abs(b.y - m.y) < Math.abs(a.y - m.y) ? b : a)).x) < 3);
+    check("B8c 緑の線は、C1 から C7 の高さで、C1〜C7 と同じ線の上。範囲の欄に「C1〜C7 の高さ」", Math.abs(Math.min(...ys) - c1.y) < 4 && Math.abs(Math.max(...ys) - c7.y) < 4 && onLine && (await text("#nRange")) === "C1〜C7 の高さ(左耳と左肩から)", JSON.stringify([Math.min(...ys), Math.max(...ys), c1.y, c7.y, onLine, await text("#nRange")]));
+  }
   check("B9 結果の画面では、写真は止まっている", (await ev(`document.getElementById("view").toDataURL().length`)) === frozen);
   check("B10 「保存」を押すまで、何も保存しない", (await ev(`window.__saved.length`)) === 0);
   await click("save"); await sleep(800);
@@ -270,7 +278,7 @@ try {
   await click("again");
   await set("facing", "right");
   await shoot("0");
-  check("G4 向きを手で選べば、点が無くても測れる。C1〜C7 は、耳と肩の点が無いので出さず、理由を出す", (await st()).result.ok && (await st()).result.facing === "left" && /指定/.test(await text("#nFacing")) && (await st()).result.marks.length === 0 && /耳と肩の点がありません/.test(await text("#nMarks")), (await text("#nFacing")) + " " + (await text("#nMarks")));
+  check("G4 向きを手で選べば、点が無くても測れる。C1〜C7 は、耳と肩の点が無いので出さず、理由を出す。緑の線は、ガイドの高さ", (await st()).result.ok && (await st()).result.facing === "left" && /指定/.test(await text("#nFacing")) && (await st()).result.marks.length === 0 && /耳と肩の点がありません/.test(await text("#nMarks")) && (await text("#nRange")) === "ガイドの高さ(耳と肩の点が無いため)", (await text("#nFacing")) + " " + (await text("#nMarks")) + " " + (await text("#nRange")));
 
   // ---- E. 自動撮影 ----
   // 最初に OK になった時刻と、撮れた時刻を、画面の中で記録する

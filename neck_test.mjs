@@ -1,5 +1,5 @@
 // neck_test.mjs — 首の後ろの線の取り出しと、曲がりの計算の試験(作り物の形。本物の写真は使わない)。  実行: node neck_test.mjs
-import { NECK, guideShape, searchRegion, cropPlan, maskReader, backContour, smoothLine, curveMetrics, analyzeNeck, resultTexts, vertebraMarks, earShoulder, markLevels } from "./neck.mjs";
+import { NECK, guideShape, searchRegion, cropPlan, maskReader, backContour, markContour, smoothLine, curveMetrics, analyzeNeck, resultTexts, vertebraMarks, earShoulder, markLevels } from "./neck.mjs";
 
 const failures = [];
 const check = (name, cond, detail = "") => { console.log((cond ? "OK " : "NG ") + name + (cond ? "" : "  <- " + detail)); if (!cond) failures.push(name); };
@@ -95,6 +95,8 @@ for (const facing of ["left", "right"]) {
   check("V3 p3 が C1、p9 が C7。横は首の後ろの輪郭の上", m.map((q) => q.label).join() === "C1,C2,C3,C4,C5,C6,C7" && near(m[0].y, 160, 1e-9) && near(m[6].y, 340, 1e-9) && m.every((q) => near(q.x, backAt(q.y), 2)), JSON.stringify(m));
   const mirror = vertebraMarks((x, y) => read(1000 - x, y), es, 1000, 660, "right");
   check("V4 右向きでは、左側の輪郭に置く", mirror.length === 7 && mirror.every((q) => near(q.x, 1000 - backAt(q.y), 2)), JSON.stringify(mirror));
+  const along = markContour(read, es, 1000, 660, "left"), res = analyzeNeck(along.raw, along.region, 1000, 660, "left");
+  check("V6 緑の線は、C1(p3)から C7(p9)の高さで、C1〜C7 と同じ輪郭の上に取る", res.ok && near(along.region.y0, 160, 1) && near(along.region.y1, 340, 3) && res.points.every((q) => q.y >= 160 && q.y <= 340 && near(q.x, backAt(q.y), 2)) && m.every((q) => near(q.x, res.points.reduce((a, b) => (Math.abs(b.y - q.y) < Math.abs(a.y - q.y) ? b : a)).x, 2)), JSON.stringify([along.region.y0, along.region.y1, res.found]));
   const half = vertebraMarks((x, y) => (y < 250 ? read(x, y) : 0), es, 1000, 660, "left");
   check("V5 輪郭が取れない高さの番号は、出さない(でっち上げない)", half.map((q) => q.label).join() === "C1,C2,C3,C4", JSON.stringify(half.map((q) => q.label)));
   const bad = lm.map((q) => ({ ...q })); bad[11] = { x: 0.5, y: 1.2 };

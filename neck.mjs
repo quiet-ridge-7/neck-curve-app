@@ -154,17 +154,34 @@ function xAt(line, y, near) {
   return b.y - a.y <= 2 * near ? a.x + ((b.x - a.x) * (y - a.y)) / (b.y - a.y) : null;
 }
 
-// 高さごとに、耳と肩を結んだ線の上(首の中)から後ろへ見て、輪郭を取る。輪郭が取れない高さの番号は、出さない
-export function vertebraMarks(read, es, W, H, facing, { gray = null, maskStep = 4 } = {}, opt = NECK) {
-  const U = Math.min(W, H), step = Math.max(2, Math.round(U / 220)), back = -frontSign(facing), levels = markLevels(es);
+// 高さ y0〜y1 で、耳と肩を結んだ線の上(首の中)から後ろへ見て、首の後ろの輪郭を取る。rows: 探した高さ
+function contourAlong(read, es, y0, y1, W, H, facing, how, opt) {
+  const U = Math.min(W, H), step = Math.max(2, Math.round(U / 220)), back = -frontSign(facing);
   const clampX = (x) => Math.max(0, Math.min(W - 1, Math.round(x)));
-  const raw = [];
-  for (let y = Math.round(levels[1].y); y <= Math.min(H - 1, levels[9].y + step); y += step) {   // p2〜p10(端をなめらかにするため、少し広く)
+  const raw = [], rows = [];
+  for (let y = Math.max(0, Math.round(y0)); y <= Math.min(H - 1, y1); y += step) {
     const t = (y - es.ear.y) / (es.shoulder.y - es.ear.y), from = clampX(es.ear.x + (es.shoulder.x - es.ear.x) * t);
-    raw.push(...backContour(read, { rows: [y], from, to: clampX(from + back * (opt.endX * U)) }, W, H, { gray, maskStep }, opt));
+    rows.push(y);
+    raw.push(...backContour(read, { rows: [y], from, to: clampX(from + back * (opt.endX * U)) }, W, H, how, opt));
   }
-  const line = smoothLine(raw);
-  return levels.slice(2, 9).map((l, k) => ({ label: "C" + (k + 1), y: l.y, x: xAt(line, l.y, 2 * step) })).filter((m) => m.x !== null);
+  return { raw, rows, step };
+}
+
+// 緑の線(曲がりの測定)を、C1〜C7 と同じ線で取る: 高さは C1(p3)から C7(p9)まで。region は analyzeNeck に渡す
+export function markContour(read, es, W, H, facing, how = {}, opt = NECK) {
+  const levels = markLevels(es), { raw, rows, step } = contourAlong(read, es, levels[2].y, levels[8].y, W, H, facing, how, opt);
+  return { raw, region: { rows, step, y0: rows[0] ?? Math.round(levels[2].y), y1: rows[rows.length - 1] ?? Math.round(levels[8].y) } };
+}
+
+// C1〜C7 の点を、線(緑の線。上から下)の上に置く。線が無い高さの番号は、出さない(でっち上げない)
+export function marksOnLine(line, es, W, H) {
+  const step = Math.max(2, Math.round(Math.min(W, H) / 220));
+  return markLevels(es).slice(2, 9).map((l, k) => ({ label: "C" + (k + 1), y: l.y, x: xAt(line, l.y, 2 * step) })).filter((m) => m.x !== null);
+}
+
+// C1〜C7 の点(緑の線と同じ線の上)
+export function vertebraMarks(read, es, W, H, facing, how = {}, opt = NECK) {
+  return marksOnLine(smoothLine(markContour(read, es, W, H, facing, how, opt).raw), es, W, H);
 }
 
 // 全体: 点が足りない・ガタガタの時は ok = false(理由つき)。 points はなめらかにした線
