@@ -1,12 +1,12 @@
 // app.js — カメラ、ガイド、タイマー撮影、切り分け、結果の表示。計算は neck.mjs。
 import { guideShape, searchRegion, cropPlan, maskReader, backContour, markContour, marksOnLine, analyzeNeck, resultTexts, frontSign, earShoulder } from "./neck.mjs";
 import { createSegmenter } from "./segment_setup.mjs";
-import { judgeFromMask, faceTurn, stepHold, AUTO } from "./profile.mjs";
+import { judgeFromMask, faceTurn, stepHold, AUTO, autoTotalMs, countNumber } from "./profile.mjs";
 import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-9";
+export const VERSION = "N1-10";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -117,16 +117,18 @@ function judgeNow(now, W, H) {
     state.profile = judgeFromMask(mask, W, H, poseInput(), turn, !!state.face);
     if (state.profile.facing) state.autoFacing = state.profile.facing;
   } catch (e) { console.error(e); state.profile = null; }
-  // 自動撮影: 映像を見ている時だけ(タイマー中は、タイマーに任せる)。OK が 1秒続いたら撮る
+  // 自動撮影: 映像を見ている時だけ(タイマー中は、タイマーに任せる)。OK が 1秒続いたら、声で 3・2・1 と数えて撮る
   const before = state.hold;
-  state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now) : null;
-  if (state.hold && !before) beep(660, 0.1);   // 数え始めの合図
+  state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now, { holdMs: autoTotalMs() }) : null;
+  if (state.hold && !before) beep(660, 0.1);   // OK になった合図
+  if (!state.hold) { if (state.said !== null) stopVoice(); state.said = null; }
+  else { const n = state.hold.fire ? null : countNumber(state.hold.held); if (n && n !== state.said) { state.said = n; say(n); } }
   showChecks();
   if (state.hold?.fire) { state.hold = null; capture(); }
 }
 function showChecks() {
   const p = state.profile;
-  const left = state.hold ? " そのまま " + Math.max(0, (AUTO.holdMs - state.hold.held) / 1000).toFixed(1) + " 秒" : "";
+  const left = state.hold ? " そのまま " + Math.max(0, (autoTotalMs() - state.hold.held) / 1000).toFixed(1) + " 秒" : "";
   setText("judge", !p ? "横顔の判定: —" : p.ok ? "横顔の判定: OK(" + (toScreen(p.facing) === "left" ? "画面で左向き" : "画面で右向き") + ")" + left : "横顔の判定: まだ");
   $("judge").className = "judge" + (p?.ok ? " ok" : "");
   const list = $("checks");
@@ -148,11 +150,30 @@ function beep(freq, sec) {
   osc.start(); osc.stop(audio.currentTime + sec);
 }
 
+// 声: 数字を「さん・に・いち」と読み上げる(端末の音声読み上げ)。使えない端末では、今までの音
+const WORDS = { 3: "さん", 2: "に", 1: "いち" };
+function say(n) {
+  const tts = window.speechSynthesis;
+  if (!tts || typeof SpeechSynthesisUtterance === "undefined") return beep(880, 0.12);
+  try {
+    tts.cancel();   // 前の数字が残っていたら止めて、いまの数字をすぐ言う
+    const u = new SpeechSynthesisUtterance(WORDS[n]);
+    u.lang = "ja-JP"; u.rate = 1.1; u.volume = 1;
+    tts.speak(u);
+  } catch (e) { console.warn(e); beep(880, 0.12); }
+}
+function stopVoice() { try { window.speechSynthesis?.cancel(); } catch {} }
+
 // 音の準備は、画面を一度さわった時にする(さわる前は、ブラウザーが音を止めるため)
+let voiceReady = false;
 function readyAudio() {
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!audio && Ctx) audio = new Ctx();
   audio?.resume?.();
+  if (!voiceReady && window.speechSynthesis && typeof SpeechSynthesisUtterance !== "undefined") {   // 声も、さわった時に一度、無音で準備する(iPhone は、さわった後でないと声が出ない)
+    voiceReady = true;
+    try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; window.speechSynthesis.speak(u); } catch {}
+  }
 }
 
 // ---- ガイドを描く ----
@@ -263,7 +284,7 @@ function analyze() {
   updateButtons();
 }
 function backToLive(why = "") {
-  state.phase = "live"; state.result = null; state.profile = null; state.hold = null; state.poseRaw = null; state.posePoints = []; showChecks(); showPose(); updateButtons();
+  state.phase = "live"; state.result = null; state.profile = null; state.hold = null; state.said = null; stopVoice(); state.poseRaw = null; state.posePoints = []; showChecks(); showPose(); updateButtons();
   if (why) setText("guide", why);
 }
 function savePhoto() {
@@ -311,7 +332,7 @@ function loop() {
     const left = Math.ceil((state.countEnd - now) / 1000);
     if (left <= 0) return capture();
     setText("count", String(left));
-    if (left !== state.lastBeep) { state.lastBeep = left; beep(left <= 3 ? 880 : 660, 0.12); }
+    if (left !== state.lastBeep) { state.lastBeep = left; if (left <= 3) say(left); else beep(660, 0.12); }
     setText("guide", "あと " + left + " 秒\n" + (state.profile?.ok ? "横顔になっています。じっとしてください" : state.profile?.message || "カメラに真横を向けてください"));
   } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : state.profile?.ok ? ($("auto").checked ? "横顔になっています。そのまま動かないでください(自動で撮ります)" : "横顔になっています。「撮影する」を押してください") : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
 }

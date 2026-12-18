@@ -110,6 +110,12 @@ try {
     if (location.search.includes("gum=deny")) navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error("deny"), { name: "NotAllowedError" }));
     window.__saved = []; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) { window.__saved.push(this.download); return; } return click.call(this); };
   ` });
+  // 声の読み上げは、言った言葉と時刻を記録する代用品に替える(本物の声は、ここでは聞こえない)
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.__said = []; window.__voiceCancels = 0;
+    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: { speak(u) { window.__said.push({ text: u.text, lang: u.lang, volume: u.volume, t: performance.now() }); }, cancel() { window.__voiceCancels++; } } });
+  ` });
+  const said = () => ev(`window.__said.filter((x) => x.text.trim()).map((x) => x.text)`);
   const text = (sel) => ev(`document.querySelector(${JSON.stringify(sel)}).textContent`);
   const st = () => ev("window.__neck()");
   const click = (id) => ev(`document.getElementById("${id}").click(); true`);
@@ -288,29 +294,44 @@ try {
   check("E1 はじめは「自動で撮る」にチェックが付いている。OK でない間は、撮らない", (await ev(`document.getElementById("auto").checked`)) && (await st()).phase === "live");
   await watch();
   await ev(`window.__turn = null; true`);   // 横を向いた(OK になる)
-  await waitFor(`window.__neck().phase === "result"`, "自動で撮れる", 8000);
+  await waitFor(`window.__neck().phase === "result"`, "自動で撮れる", 12000);
   const e2 = await ev(`window.__t`), er = (await st()).result;
-  check("E2 OK が約 1秒続くと、自動で撮れる(0.9〜1.8秒)。首の後ろの線も取れる", e2.ok > 0 && e2.shot - e2.ok >= 900 && e2.shot - e2.ok < 1800 && er.ok && er.facing === "left", JSON.stringify([e2.shot - e2.ok, er.ok]));
+  check("E2 OK が約 4秒(1秒 + 声で数える3秒)続くと、自動で撮れる(3.9〜5.0秒)。首の後ろの線も取れる", e2.ok > 0 && e2.shot - e2.ok >= 3900 && e2.shot - e2.ok < 5000 && er.ok && er.facing === "left", JSON.stringify([e2.shot - e2.ok, er.ok]));
+  const v2 = await ev(`window.__said.filter((x) => x.text.trim())`);
+  check("E9 声は、OK から約 1秒後に「さん」、1秒ごとに「に」「いち」。「いち」から約 1秒後に撮る。日本語で、ふつうの大きさ", v2.map((x) => x.text).join() === "さん,に,いち" && v2.every((x) => x.lang === "ja-JP" && x.volume === 1) && v2[0].t - e2.ok >= 900 && v2[0].t - e2.ok < 1500 && v2.slice(1).every((x, i) => x.t - v2[i].t >= 800 && x.t - v2[i].t < 1300) && e2.shot - v2[2].t >= 800 && e2.shot - v2[2].t < 1500, JSON.stringify([v2.map((x) => x.text + "@" + Math.round(x.t - e2.ok)), e2.shot - e2.ok]));
   await sleep(2000);
   check("E3 撮った後は、結果の画面のまま(続けて撮らない)", (await ev(`window.__t.shots`)) === 1 && (await st()).phase === "result");
   await watch();
   await click("again");
-  await waitFor(`window.__neck().phase === "result"`, "撮り直しの後も自動", 8000);
+  await waitFor(`window.__neck().phase === "result"`, "撮り直しの後も自動", 12000);
   const e4 = await ev(`window.__t`);
-  check("E4 「撮り直す」の後も、すぐには撮らず、また 1秒続いてから撮る", e4.shot - e4.ok >= 900, String(e4.shot - e4.ok));
+  check("E4 「撮り直す」の後も、すぐには撮らず、また 4秒続いてから撮る", e4.shot - e4.ok >= 3900, String(e4.shot - e4.ok));
   await ev(`window.__turn = 0.1; true`);
   await click("again"); await sleep(600);
   await watch();
+  await ev(`window.__said.length = 0; true`);
   await ev(`window.__flick = setInterval(() => { window.__turn = window.__turn === null ? 0.1 : null; }, 600); true`);
   await sleep(4000);
-  check("E5 OK が 1秒続かない(0.6秒ごとに途切れる)と、撮らない", (await st()).phase === "live" && (await ev(`window.__t.ok > 0 && window.__t.shots === 0`)));
+  check("E5 OK が 1秒続かない(0.6秒ごとに途切れる)と、撮らず、声も出さない", (await st()).phase === "live" && (await ev(`window.__t.ok > 0 && window.__t.shots === 0`)) && (await said()).length === 0, JSON.stringify(await said()));
   await ev(`clearInterval(window.__flick); window.__turn = 0.1; true`);
   await sleep(500);
+  // 数えている途中で OK が途切れたら、声を止めて、撮らない(「いち」まで言わない)
+  await watch();
+  await ev(`window.__said.length = 0; window.__voiceCancels = 0; window.__turn = null; true`);
+  await sleep(2700);
+  await ev(`window.__turn = 0.1; true`);
+  const cancelsBefore = await ev(`window.__voiceCancels`);
+  await sleep(2000);
+  check("E10 数えている途中(「さん」「に」の後)で OK が途切れたら、「いち」は言わず、撮らず、声を止める", (await said()).join() === "さん,に" && (await st()).phase === "live" && (await ev(`window.__t.shots === 0`)) && (await ev(`window.__voiceCancels`)) >= cancelsBefore, JSON.stringify([await said(), await ev(`window.__voiceCancels`), cancelsBefore]));
+  await ev(`window.__said.length = 0; true`);
+  await ev(`window.__said.length = 0; true`);
   await set("timer", "3"); await click("shoot");
   await watch(); const tStart = Date.now();
   await ev(`window.__turn = null; true`);
   await waitFor(`window.__neck().phase === "result"`, "タイマーで撮れる", 8000);
   check("E6 タイマーで撮っている間は、OK が続いても先に撮らず、タイマーの時刻に撮る", Date.now() - tStart >= 2500, String(Date.now() - tStart));
+  const v6 = await ev(`window.__said.filter((x) => x.text.trim())`);
+  check("E11 タイマー(3秒)でも、残り 3・2・1 秒の声が「さん」「に」「いち」の順に、約 1秒ごとに出る", v6.map((x) => x.text).join() === "さん,に,いち" && v6.slice(1).every((x, i) => x.t - v6[i].t >= 800 && x.t - v6[i].t < 1300), JSON.stringify(v6.map((x) => x.text + "@" + Math.round(x.t - v6[0].t))));
   await load("?gum=neck&seg=fake&nose=1&auto=default");
   await ready();
   await ev(`document.getElementById("auto").click(); true`);
