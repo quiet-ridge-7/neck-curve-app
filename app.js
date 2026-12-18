@@ -6,7 +6,7 @@ import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-15";
+export const VERSION = "N1-16";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -119,7 +119,7 @@ function judgeNow(now, W, H) {
   } catch (e) { console.error(e); state.profile = null; }
   // 自動撮影: 映像を見ている時だけ(タイマー中は、タイマーに任せる)。OK が 1秒続いたら、声で 3・2・1 と数えて撮る
   const before = state.hold;
-  state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now, { ...AUTO, holdMs: autoTotalMs() }) : null;
+  state.hold = state.phase === "live" && $("auto").checked && state.tapped ? stepHold(before, state.profile, now, { ...AUTO, holdMs: autoTotalMs() }) : null;
   if (!state.hold || (before && state.hold.since !== before.since)) { if (state.ready) stopVoice(); state.ready = false; }   // 数え直し: 声を止める
   if (state.hold && !state.hold.gap && !state.ready && readyCall(state.hold.held)) { state.ready = true; state.readyAt = now; speakReady(); }   // OK が 1秒続いた
   showChecks();
@@ -204,6 +204,7 @@ function readyAudio(e) {
   if (!audio && Ctx) audio = new Ctx();
   audio?.resume?.();
   if (e?.type === "pointerdown") return;   // 触れた瞬間では、iPhone は声を許さない。指を離した時(touchend / click)に準備する
+  state.tapped = true;   // 指を離す操作があった = 声と音を出してよい(これが無いと、自動撮影は始めない)
   if (!voiceReady && window.speechSynthesis && typeof SpeechSynthesisUtterance !== "undefined") {   // 声も、さわった時に一度、無音で準備する(iPhone は、さわった後でないと声が出ない)
     voiceReady = true;
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; window.speechSynthesis.speak(u); } catch {}
@@ -376,7 +377,7 @@ function loop() {
     setText("count", String(left));
     if (left !== state.lastBeep) { state.lastBeep = left; if (left <= 3) say(left); else beep(660, 0.12); }
     setText("guide", "あと " + left + " 秒\n" + (state.profile?.ok ? "横顔になっています。じっとしてください" : state.profile?.message || "カメラに真横を向けてください"));
-  } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : state.profile?.ok ? ($("auto").checked ? "横顔になっています。そのまま動かないでください(自動で撮ります)" : "横顔になっています。「撮影する」を押してください") : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
+  } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : $("auto").checked && !state.tapped ? "最初に、画面を1回さわってください(自動撮影の声を出す準備です)" : state.profile?.ok ? ($("auto").checked ? "横顔になっています。そのまま動かないでください(自動で撮ります)" : "横顔になっています。「撮影する」を押してください") : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
 }
 
 // ---- つなぎ ----

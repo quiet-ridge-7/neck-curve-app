@@ -296,6 +296,14 @@ try {
   await load("?gum=neck&seg=fake&nose=1&face=0.1&auto=default");
   await ready(); await judged(`true`, "準備(自動撮影)"); await sleep(1500);
   check("E1 はじめは「自動で撮る」にチェックが付いている。OK でない間は、撮らない", (await ev(`document.getElementById("auto").checked`)) && (await st()).phase === "live");
+  // 開いてから一度も画面をさわっていない間は、OK が続いても、自動撮影を始めない(声と音が出せないため)
+  await ev(`window.__said.length = 0; window.__played.length = 0; window.__turn = null; true`);
+  await sleep(2600);
+  check("E0 画面を一度もさわっていない間は、OK が続いても、撮らず、声も出さず、「最初に、画面を1回さわってください」と案内する", (await st()).phase === "live" && (await ev(`window.__neck().profile.ok`)) && (await ev(`window.__played.length + window.__said.length`)) === 0 && /最初に、画面を1回さわってください/.test(await text("#guide")), (await text("#guide")) + JSON.stringify(await ev(`window.__played`)));
+  await ev(`window.__turn = 0.1; true`);
+  await sleep(1500);   // OK でない判定が続いて、数え始めが消えるまで待つ
+  await ev(`document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); window.__played.length = 0; window.__said.length = 0; true`);   // 指で、画面をさわった
+  await sleep(300);
   await watch();
   await ev(`window.__turn = null; true`);   // 横を向いた(OK になる)
   await waitFor(`window.__neck().phase === "result"`, "自動で撮れる", 15000);
