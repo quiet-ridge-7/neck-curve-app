@@ -108,17 +108,11 @@ export function judgeFromMask(mask, W, H, pose, turn, faceReady = true) {
 
 // ---- 自動撮影: 横顔の判定の OK が、途切れずに続いたら撮る ----
 export const AUTO = { holdMs: 1000 };
-// 自動撮影の流れ: OK が holdMs 続く → 声で「撮影準備ができました。撮影します。」(readyMs の間) → 声で 3・2・1 → 撮る(シャッター音)
-export const COUNT = { readyMs: 3000, steps: 3, stepMs: 1000 };
-export const autoTotalMs = () => AUTO.holdMs + COUNT.readyMs + COUNT.steps * COUNT.stepMs;
+// 自動撮影の流れ: OK が holdMs 続く → 声で「撮影準備ができました。撮影します。」(readyMs の間) → 撮る(シャッター音)
+export const COUNT = { readyMs: 3000 };
+export const autoTotalMs = () => AUTO.holdMs + COUNT.readyMs;
 // 「撮影準備ができました」と言う時か(OK が holdMs 続いた時)
 export const readyCall = (heldMs) => heldMs >= AUTO.holdMs;
-// OK が続いた時間(ms)から、いま言う数字(3, 2, 1)を返す。まだ数え始める前や、数え終わった後は null
-export function countNumber(heldMs, opt = COUNT, startMs = AUTO.holdMs + COUNT.readyMs) {
-  if (!(heldMs >= startMs)) return null;
-  const k = Math.floor((heldMs - startMs) / opt.stepMs);
-  return k < opt.steps ? opt.steps - k : null;
-}
 
 // 判定のたびに呼ぶ。hold: 前の結果(なければ null)。OK でない判定や、向きが変わった時は、数え直し。
 //   戻り値: null、または { since, facing, held(続いた ms), fire(撮る) }

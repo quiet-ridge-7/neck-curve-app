@@ -1,12 +1,12 @@
 // app.js — カメラ、ガイド、タイマー撮影、切り分け、結果の表示。計算は neck.mjs。
 import { guideShape, searchRegion, cropPlan, maskReader, backContour, markContour, marksOnLine, analyzeNeck, resultTexts, frontSign, earShoulder } from "./neck.mjs";
 import { createSegmenter } from "./segment_setup.mjs";
-import { judgeFromMask, faceTurn, stepHold, AUTO, autoTotalMs, countNumber, readyCall } from "./profile.mjs";
+import { judgeFromMask, faceTurn, stepHold, AUTO, COUNT, autoTotalMs, readyCall } from "./profile.mjs";
 import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-11";
+export const VERSION = "N1-12";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -121,11 +121,8 @@ function judgeNow(now, W, H) {
   const before = state.hold;
   state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now, { holdMs: autoTotalMs() }) : null;
   if (state.hold && !before) beep(660, 0.1);   // OK になった合図
-  if (!state.hold) { if (state.ready || state.said) stopVoice(); state.said = null; state.ready = false; }
-  else if (!state.hold.fire) {
-    if (readyCall(state.hold.held) && !state.ready) { state.ready = true; speak(READY, 1.2); }   // OK が 1秒続いた
-    const n = countNumber(state.hold.held); if (n && n !== state.said) { state.said = n; say(n); }   // 準備の言葉の後に、3・2・1
-  }
+  if (!state.hold) { if (state.ready) stopVoice(); state.ready = false; }
+  else if (!state.hold.fire && readyCall(state.hold.held) && !state.ready) { state.ready = true; speak(READY, 1.2); }   // OK が 1秒続いた
   showChecks();
   if (state.hold?.fire) { state.hold = null; capture(); }
 }
@@ -155,12 +152,12 @@ function beep(freq, sec) {
 
 // 声: 数字を「さん・に・いち」と読み上げる(端末の音声読み上げ)。使えない端末では、今までの音
 const WORDS = { 3: "さん", 2: "に", 1: "いち" };
-const READY = "撮影準備ができました。撮影します。";   // 約3秒(COUNT.readyMs)。長引くと、次の数字に切られる
+const READY = "撮影準備ができました。撮影します。";   // 約3秒(COUNT.readyMs)。長引くと、撮った後まで続く
 function speak(text, rate, fallback = [880, 0.12]) {
   const tts = window.speechSynthesis;
   if (!tts || typeof SpeechSynthesisUtterance === "undefined") return beep(...fallback);
   try {
-    tts.cancel();   // 前の言葉が残っていたら止めて、いまの言葉をすぐ言う
+    if (tts.speaking || tts.pending) tts.cancel();   // 前の言葉が残っている時だけ止める(毎回止めると、iPhone で声が出ないことがある)
     const u = new SpeechSynthesisUtterance(text);
     u.lang = "ja-JP"; u.rate = rate; u.volume = 1;
     tts.speak(u);
@@ -185,10 +182,11 @@ function stopVoice() { try { window.speechSynthesis?.cancel(); } catch {} }
 
 // 音の準備は、画面を一度さわった時にする(さわる前は、ブラウザーが音を止めるため)
 let voiceReady = false;
-function readyAudio() {
+function readyAudio(e) {
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!audio && Ctx) audio = new Ctx();
   audio?.resume?.();
+  if (e?.type === "pointerdown") return;   // 触れた瞬間では、iPhone は声を許さない。指を離した時(touchend / click)に準備する
   if (!voiceReady && window.speechSynthesis && typeof SpeechSynthesisUtterance !== "undefined") {   // 声も、さわった時に一度、無音で準備する(iPhone は、さわった後でないと声が出ない)
     voiceReady = true;
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; window.speechSynthesis.speak(u); } catch {}
@@ -360,7 +358,23 @@ function loop() {
 $("shoot").addEventListener("click", startShoot);
 $("auto").checked = new URLSearchParams(location.search).get("auto") !== "0";   // ?auto=0 は、自動撮影を切って始める
 $("auto").addEventListener("change", () => { state.hold = null; showChecks(); });
-document.addEventListener("pointerdown", readyAudio);
+for (const type of ["pointerdown", "touchend", "click"]) document.addEventListener(type, readyAudio);
+// 声のテスト: 押すと、自動撮影と同じ言葉を読み上げ、始まったか・かかった時間・エラーを画面に出す(聞こえない時の切り分け用)
+$("voiceTest").addEventListener("click", () => {
+  readyAudio();
+  const tts = window.speechSynthesis;
+  if (!tts || typeof SpeechSynthesisUtterance === "undefined") return setText("voiceInfo", "この端末(ブラウザー)は、声の読み上げに対応していません。合図は、短い音になります");
+  const voices = tts.getVoices?.() || [], head = "声 全" + voices.length + "個(日本語 " + voices.filter((v) => /^ja/i.test(v.lang)).length + "個)。";
+  const u = new SpeechSynthesisUtterance(READY), t0 = performance.now(), sec = () => (performance.now() - t0) / 1000;
+  let started = null;
+  u.lang = "ja-JP"; u.rate = 1.2; u.volume = 1;
+  u.onstart = () => { started = sec(); setText("voiceInfo", head + "読み上げが始まりました(" + started.toFixed(1) + "秒後)。聞こえていますか"); };
+  u.onend = () => setText("voiceInfo", head + (started === null ? "読み上げは、音が出ないまま終わりました。" : "読み上げに " + (sec() - started).toFixed(1) + " 秒かかりました(自動撮影は " + COUNT.readyMs / 1000 + " 秒の間に言います)。") + "聞こえなければ、マナーモードと音量を確かめてください");
+  u.onerror = (e) => setText("voiceInfo", head + "エラー: " + e.error);
+  setText("voiceInfo", head + "読み上げを依頼しました…");
+  try { if (tts.speaking || tts.pending) tts.cancel(); tts.speak(u); } catch (e) { setText("voiceInfo", head + "エラー: " + e.message); }
+  setTimeout(() => { if (started === null && /依頼しました/.test($("voiceInfo").textContent)) setText("voiceInfo", head + "3秒たっても始まりません。マナーモードと音量を確かめて、もう一度押してください"); }, 3000);
+});
 $("pose").addEventListener("change", showPose);
 $("cancel").addEventListener("click", () => backToLive("中止しました"));
 $("again").addEventListener("click", () => backToLive());

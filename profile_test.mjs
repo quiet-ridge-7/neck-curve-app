@@ -1,5 +1,5 @@
 // profile_test.mjs — 横顔の判定の試験(作り物の形。本物の顔は使わない)。  実行: node profile_test.mjs
-import { PROFILE, silhouette, profileFeatures, faceTurn, judgeProfile, judgeFromMask, poseFacing, AUTO, COUNT, autoTotalMs, countNumber, readyCall, stepHold } from "./profile.mjs";
+import { PROFILE, silhouette, profileFeatures, faceTurn, judgeProfile, judgeFromMask, poseFacing, AUTO, COUNT, autoTotalMs, readyCall, stepHold } from "./profile.mjs";
 import { cropPlan } from "./neck.mjs";
 
 const failures = [];
@@ -76,8 +76,8 @@ for (const [W, H] of [[1280, 720], [720, 1280], [640, 480]]) {
   const run = (list) => list.reduce((h, [t, j]) => stepHold(h, j, t), null);
   check("A1 OK が 1秒続くと撮る(0.2秒ごとの判定で、5回目まではまだ、6回目で撮る)", AUTO.holdMs === 1000 && !run([[0, ok], [200, ok], [400, ok], [600, ok], [800, ok]]).fire && run([[0, ok], [200, ok], [400, ok], [600, ok], [800, ok], [1000, ok]]).fire);
   check("A2 途中で1回でも OK でないと、数え直し", !run([[0, ok], [400, ok], [600, ng], [800, ok], [1600, ok]]).fire && run([[0, ok], [600, ng], [800, ok], [1800, ok]]).fire && run([[0, ok], [200, ng]]) === null);
-  check("A4 声の順番: OK が 1秒続いたら「撮影準備ができました」(その前は言わない)。準備の 3秒の後に、1秒ごとに 3・2・1。数え終わったら言わない", !readyCall(0) && !readyCall(999) && readyCall(1000) && countNumber(1000) === null && countNumber(3999) === null && countNumber(4000) === 3 && countNumber(4999) === 3 && countNumber(5000) === 2 && countNumber(6000) === 1 && countNumber(6999) === 1 && countNumber(7000) === null && countNumber(NaN) === null);
-  check("A5 撮るのは、数え終わった時(1秒 + 準備 3秒 + 数える 3秒 = 7秒)。その手前では撮らない", COUNT.readyMs === 3000 && COUNT.steps === 3 && autoTotalMs() === 7000 && [0, 1000, 4000, 6000, 6800].every((t) => !stepHold({ since: 0, facing: ok.facing }, ok, t, { holdMs: autoTotalMs() }).fire) && stepHold({ since: 0, facing: ok.facing }, ok, 7000, { holdMs: autoTotalMs() }).fire);
+  check("A4 声は、OK が 1秒続いたら「撮影準備ができました」と言う(その前は言わない)", !readyCall(0) && !readyCall(999) && readyCall(1000) && readyCall(2500));
+  check("A5 撮るのは、準備の声の後(1秒 + 3秒 = 4秒)。その手前では撮らない", COUNT.readyMs === 3000 && autoTotalMs() === 4000 && [0, 1000, 2000, 3000, 3800].every((t) => !stepHold({ since: 0, facing: ok.facing }, ok, t, { holdMs: autoTotalMs() }).fire) && stepHold({ since: 0, facing: ok.facing }, ok, 4000, { holdMs: autoTotalMs() }).fire);
   check("A3 向きが変わると、数え直し", !run([[0, ok], [800, { ok: true, facing: "right" }], [1200, { ok: true, facing: "right" }]]).fire && stepHold(null, null, 0) === null);
 }
 console.log(failures.length ? "\n失敗: " + failures.length : "\nすべて OK");
