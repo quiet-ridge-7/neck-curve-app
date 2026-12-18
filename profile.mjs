@@ -107,17 +107,21 @@ export function judgeFromMask(mask, W, H, pose, turn, faceReady = true) {
 }
 
 // ---- 自動撮影: 横顔の判定の OK が、途切れずに続いたら撮る ----
-export const AUTO = { holdMs: 1000 };
+export const AUTO = { holdMs: 1000, graceMs: 600 };   // graceMs: 判定の途切れが、これ以内なら、数え直さない
 // 自動撮影の流れ: OK が holdMs 続く → 声で「撮影準備ができました。撮影します。」(readyMs の間) → 撮る(シャッター音)
 export const COUNT = { readyMs: 3500 };   // 録音の「撮影準備ができました。撮影します。」は約 3.2秒
 export const autoTotalMs = () => AUTO.holdMs + COUNT.readyMs;
 // 「撮影準備ができました」と言う時か(OK が holdMs 続いた時)
 export const readyCall = (heldMs) => heldMs >= AUTO.holdMs;
 
-// 判定のたびに呼ぶ。hold: 前の結果(なければ null)。OK でない判定や、向きが変わった時は、数え直し。
-//   戻り値: null、または { since, facing, held(続いた ms), fire(撮る) }
+// 判定のたびに呼ぶ。hold: 前の結果(なければ null)。
+//   OK でない判定は、前の OK から graceMs 以内なら、数え直さない(一瞬の途切れで、声が止まらないように。その間は撮らない)。
+//   それより長い途切れや、向きが変わった時は、数え直し。
+//   戻り値: null、または { since, lastOk, facing, held(続いた ms), fire(撮る), gap(途切れ中) }
 export function stepHold(hold, judgement, now, opt = AUTO) {
-  if (!judgement?.ok) return null;
-  const since = hold && hold.facing === judgement.facing ? hold.since : now;
-  return { since, facing: judgement.facing, held: now - since, fire: now - since >= opt.holdMs };
+  const grace = opt.graceMs ?? AUTO.graceMs;
+  if (!judgement?.ok) return hold && now - hold.lastOk <= grace ? { ...hold, held: now - hold.since, fire: false, gap: true } : null;
+  const alive = hold && hold.facing === judgement.facing && now - hold.lastOk <= grace;
+  const since = alive ? hold.since : now;
+  return { since, lastOk: now, facing: judgement.facing, held: now - since, fire: now - since >= opt.holdMs, gap: false };
 }

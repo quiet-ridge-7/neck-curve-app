@@ -315,9 +315,9 @@ try {
   await click("again"); await sleep(600);
   await watch();
   await ev(`window.__said.length = 0; window.__played.length = 0; window.__paused.length = 0; true`);
-  await ev(`window.__flick = setInterval(() => { window.__turn = window.__turn === null ? 0.1 : null; }, 600); true`);
+  await ev(`window.__flick = setInterval(() => { window.__turn = null; setTimeout(() => { window.__turn = 0.1; }, 600); }, 1600); true`);   // OK が 0.6秒、途切れが 1.0秒(0.6秒より長い)
   await sleep(4000);
-  check("E5 OK が 1秒続かない(0.6秒ごとに途切れる)と、撮らず、声も出さない", (await st()).phase === "live" && (await ev(`window.__t.ok > 0 && window.__t.shots === 0`)) && (await played()).length === 0, JSON.stringify(await played()));
+  check("E5 OK が 1秒続かない(0.6秒だけ OK で、1秒途切れる、をくり返す)と、撮らず、声も出さない", (await st()).phase === "live" && (await ev(`window.__t.ok > 0 && window.__t.shots === 0`)) && (await played()).length === 0, JSON.stringify(await played()));
   await ev(`clearInterval(window.__flick); window.__turn = 0.1; true`);
   await sleep(500);
   // 数えている途中で OK が途切れたら、声を止めて、撮らない(「いち」まで言わない)
@@ -332,6 +332,17 @@ try {
   await sleep(1800);
   check("E13 録音の声が鳴らせない時は、端末の読み上げで、同じ言葉を言う", (await said()).join("|") === "撮影準備ができました。撮影します。", JSON.stringify(await said()));
   await ev(`window.__turn = 0.1; window.__playFail = false; true`);
+  await sleep(600);
+  // 声の途中で、判定が 0.2秒だけ途切れても、数え直さず、声も止めない
+  await watch();
+  await ev(`window.__said.length = 0; window.__played.length = 0; window.__paused.length = 0; window.__turn = null; true`);
+  await sleep(2000);
+  await ev(`window.__turn = 0.1; true`); await sleep(200); await ev(`window.__turn = null; true`);
+  await waitFor(`window.__neck().phase === "result"`, "途切れても撮れる", 12000);
+  const e14 = await ev(`window.__t`);
+  check("E14 判定が 0.2秒だけ途切れても、数え直さず、声も止めず(1回だけ)、最初の OK から約 4.5秒で撮る", (await played()).join("|") === "ready" && !(await ev(`window.__paused.some((x) => x.src === "ready.mp3" && !x.muted)`)) && e14.shot - e14.ok >= 4400 && e14.shot - e14.ok < 5800, JSON.stringify([await played(), e14.shot - e14.ok]));
+  await click("again"); await sleep(600);
+  await ev(`window.__turn = 0.1; true`);
   await sleep(600);
   await ev(`window.__said.length = 0; window.__played.length = 0; window.__paused.length = 0; true`);
   await ev(`window.__said.length = 0; window.__played.length = 0; window.__paused.length = 0; true`);

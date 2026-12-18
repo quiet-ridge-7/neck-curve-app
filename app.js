@@ -6,7 +6,7 @@ import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-13";
+export const VERSION = "N1-14";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -120,7 +120,6 @@ function judgeNow(now, W, H) {
   // 自動撮影: 映像を見ている時だけ(タイマー中は、タイマーに任せる)。OK が 1秒続いたら、声で 3・2・1 と数えて撮る
   const before = state.hold;
   state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now, { holdMs: autoTotalMs() }) : null;
-  if (state.hold && !before) beep(660, 0.1);   // OK になった合図
   if (!state.hold) { if (state.ready) stopVoice(); state.ready = false; }
   else if (!state.hold.fire && readyCall(state.hold.held) && !state.ready) { state.ready = true; speakReady(); }   // OK が 1秒続いた
   showChecks();
