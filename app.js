@@ -6,7 +6,7 @@ import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-16";
+export const VERSION = "N1-17";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -156,11 +156,33 @@ const WORDS = { 3: "さん", 2: "に", 1: "いち" };
 const READY = "撮影準備ができました。撮影します。";   // 録音(voice/ready.mp3)と同じ言葉。録音が鳴らせない時の、端末の読み上げ用
 // 声: あらかじめ録音した音声(voice/*.mp3)を鳴らす。鳴らせない時は、端末の読み上げ、それも無ければ短い音
 const CLIPS = { ready: "voice/ready.mp3", 3: "voice/3.mp3", 2: "voice/2.mp3", 1: "voice/1.mp3" };
+const buffers = {};   // 録音の声を、読み込んで開いた物(Web Audio で鳴らす。iPhone でも、「カシャ」と同じように鳴る)
+let live = [], buffersStarted = false;
+const decode = (ab) => new Promise((ok, ng) => { const p = audio.decodeAudioData(ab, ok, ng); p?.then?.(ok, ng); });
+function loadBuffers() {   // さわった時に、4つの声を読み込む。全部終わる(失敗も含む)と、「撮影する」が押せる
+  if (buffersStarted) return;
+  buffersStarted = true;
+  if (!audio) { state.voiceSettled = true; return; }
+  Promise.allSettled(Object.entries(CLIPS).map(([name, url]) => fetch(url).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); }).then(decode).then((b) => { buffers[name] = b; }))).then(() => { state.voiceSettled = true; });
+}
+function stopSources() { for (const s of live) try { s.stop(); } catch {} live = []; }
+function playBuffer(name) {   // 鳴らせたら、その音の元を返す。鳴らせなければ false
+  const b = buffers[name];
+  if (!b || !audio || audio.state !== "running") return false;
+  try {
+    stopSources();
+    const src = audio.createBufferSource(); src.buffer = b; src.connect(audio.destination);
+    src.onended = () => { live = live.filter((x) => x !== src); };
+    src.start(); live.push(src);
+    return src;
+  } catch { return false; }
+}
 const players = {};
 const clipPlayer = (name) => players[name] || (players[name] = Object.assign(new Audio(CLIPS[name]), { preload: "auto" }));
 // 声を始める。準備の再生(音を消した再生)の途中でも、本番の声を優先する(準備の終わりの処理で止めない)
 function startClip(a) { a._priming = false; a.muted = false; a.currentTime = 0; return a.play(); }
 function playClip(name, fallback) {
+  if (playBuffer(name)) return;
   try {
     for (const [k, p] of Object.entries(players)) if (k !== String(name) && !p.paused) p.pause();   // 別の声が鳴っていたら止める
     const r = startClip(clipPlayer(name)); if (r?.catch) r.catch(() => fallback());
@@ -179,20 +201,29 @@ function speak(text, rate, fallback = [880, 0.12]) {
 }
 const say = (n) => playClip(n, () => speak(WORDS[n], 1.1));
 
-// シャッター音(「カシャ」): 短いノイズを、2回(閉じる音と開く音)。音の準備ができていない時は、鳴らさない
+// シャッター音(「カシャ」): 「カ」= 高い雑音の短い破裂 + 低い「コトッ」(ミラー)。70ミリ秒後に「シャ」= 帯の雑音 + 小さい「コトッ」(幕)
 function shutter() {
   state.shutters = (state.shutters || 0) + 1;
   if (!audio) return;
-  const sr = audio.sampleRate, click = (at, len, freq, vol) => {
+  const sr = audio.sampleRate, t0 = audio.currentTime;
+  const burst = (at, len, type, freq, q, vol) => {
     const buf = audio.createBuffer(1, Math.ceil(sr * len), sr), d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp((-6 * i) / d.length);
     const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
-    src.buffer = buf; f.type = "bandpass"; f.frequency.value = freq; f.Q.value = 0.8; g.gain.value = vol;
-    src.connect(f).connect(g).connect(audio.destination); src.start(audio.currentTime + at);
+    src.buffer = buf; f.type = type; f.frequency.value = freq; f.Q.value = q; g.gain.value = vol;
+    src.connect(f).connect(g).connect(audio.destination); src.start(t0 + at);
   };
-  click(0, 0.05, 3200, 0.9); click(0.09, 0.08, 1700, 1);
+  const thud = (at, f0, vol) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.setValueAtTime(f0, t0 + at); o.frequency.exponentialRampToValueAtTime(f0 * 0.4, t0 + at + 0.05);
+    g.gain.setValueAtTime(vol, t0 + at); g.gain.exponentialRampToValueAtTime(0.001, t0 + at + 0.06);
+    o.connect(g).connect(audio.destination); o.start(t0 + at); o.stop(t0 + at + 0.07);
+  };
+  burst(0, 0.04, "highpass", 2500, 0.7, 1); thud(0, 220, 0.6);
+  burst(0.07, 0.11, "bandpass", 6000, 0.7, 0.8); thud(0.075, 140, 0.35);
 }
 function stopVoice() {
+  stopSources();
   for (const p of Object.values(players)) try { p.pause(); } catch {}
   try { window.speechSynthesis?.cancel(); } catch {}
 }
@@ -204,7 +235,7 @@ function readyAudio(e) {
   if (!audio && Ctx) audio = new Ctx();
   audio?.resume?.();
   if (e?.type === "pointerdown") return;   // 触れた瞬間では、iPhone は声を許さない。指を離した時(touchend / click)に準備する
-  state.tapped = true;   // 指を離す操作があった = 声と音を出してよい(これが無いと、自動撮影は始めない)
+  state.tapped = true; loadBuffers();   // 指を離す操作があった = 声と音を出してよい(これが無いと、自動撮影は始めない)
   if (!voiceReady && window.speechSynthesis && typeof SpeechSynthesisUtterance !== "undefined") {   // 声も、さわった時に一度、無音で準備する(iPhone は、さわった後でないと声が出ない)
     voiceReady = true;
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; window.speechSynthesis.speak(u); } catch {}
@@ -262,7 +293,7 @@ function drawMarks(ctx, r, k, flip) {
 function updateButtons() {
   const p = state.phase;
   $("shoot").hidden = p !== "live";
-  $("shoot").disabled = !state.segment || !video.videoWidth;
+  $("shoot").disabled = !state.segment || !video.videoWidth || !state.tapped || !state.voiceSettled;   // 最初は、画面を1回さわって、声の準備ができるまで、グレー
   $("cancel").hidden = p !== "count";
   $("again").hidden = p !== "result";
   for (const id of ["facing", "timer", "flip", "auto", "pose"]) $(id).disabled = p !== "live";
@@ -377,7 +408,7 @@ function loop() {
     setText("count", String(left));
     if (left !== state.lastBeep) { state.lastBeep = left; if (left <= 3) say(left); else beep(660, 0.12); }
     setText("guide", "あと " + left + " 秒\n" + (state.profile?.ok ? "横顔になっています。じっとしてください" : state.profile?.message || "カメラに真横を向けてください"));
-  } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : $("auto").checked && !state.tapped ? "最初に、画面を1回さわってください(自動撮影の声を出す準備です)" : state.profile?.ok ? ($("auto").checked ? "横顔になっています。そのまま動かないでください(自動で撮ります)" : "横顔になっています。「撮影する」を押してください") : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
+  } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : !state.tapped ? "最初に、画面を1回さわってください(声と音を出す準備です。それまで「撮影する」は押せません)" : state.profile?.ok ? ($("auto").checked ? "横顔になっています。そのまま動かないでください(自動で撮ります)" : "横顔になっています。「撮影する」を押してください") : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
 }
 
 // ---- つなぎ ----
@@ -410,6 +441,12 @@ $("voiceTest").addEventListener("click", () => {
   a.addEventListener("ended", () => { lines[0] += "。終わりました"; show(); next(); }, once);
   a.addEventListener("error", () => { lines[0] = "録音の声: ファイルを読み込めません"; show(); next(); }, once);
   show();
+  const src = playBuffer("ready");
+  if (src) {
+    lines[0] = "録音の声: 再生が始まりました(長さ " + buffers.ready.duration.toFixed(1) + " 秒)。聞こえていますか"; show();
+    src.addEventListener("ended", () => { lines[0] += "。終わりました"; show(); next(); });
+    return;
+  }
   try { const r = startClip(a); r?.catch?.((e) => { lines[0] = "録音の声: 再生できません(" + e.name + ")。画面をタップしてから、もう一度押してください"; show(); next(); }); }
   catch (e) { lines[0] = "録音の声: エラー " + e.message; show(); next(); }
 });
@@ -420,7 +457,7 @@ $("save").addEventListener("click", savePhoto);
 $("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; state.autoFacing = null; state.profile = null; state.hold = null; state.poseRaw = null; state.posePoints = []; showChecks(); showPose(); startCamera(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden && state.phase === "count") backToLive("画面が隠れたので、中止しました"); });
 window.__neck = () => ({
-  poseReady: !!state.pose, pose: state.posePoints.map((p) => ({ i: p.i, name: p.name, x: p.x, y: p.y, v: p.v, shown: p.shown })),
+  poseReady: !!state.pose, buffers: Object.keys(buffers).length, tapped: !!state.tapped, pose: state.posePoints.map((p) => ({ i: p.i, name: p.name, x: p.x, y: p.y, v: p.v, shown: p.shown })),
   phase: state.phase, shutters: state.shutters || 0, ready: !!state.segment, faceReady: !!state.face, autoFacing: state.autoFacing,
   profile: state.profile && { ok: state.profile.ok, facing: state.profile.facing, checks: state.profile.checks.map((c) => ({ id: c.id, ok: c.ok, value: c.value })) }, facingMode: state.facingMode, imageFacing: imageFacing(),
   result: state.result && JSON.parse(JSON.stringify(state.result)), region: state.region && { y0: state.region.y0, y1: state.region.y1, from: state.region.from, to: state.region.to },

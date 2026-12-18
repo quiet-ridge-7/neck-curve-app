@@ -116,6 +116,10 @@ try {
     { const play = HTMLMediaElement.prototype.play, pause = HTMLMediaElement.prototype.pause;
       HTMLMediaElement.prototype.play = function () { if (!/\\.mp3/.test(this.src)) return play.call(this); window.__played.push({ src: this.src.split("/").pop(), muted: this.muted, t: performance.now() }); return window.__playFail ? Promise.reject(new DOMException("blocked", "NotAllowedError")) : play.call(this); };
       HTMLMediaElement.prototype.pause = function () { if (/\\.mp3/.test(this.src)) window.__paused.push({ src: this.src.split("/").pop(), muted: this.muted }); return pause.call(this); }; }
+    { const start = AudioBufferSourceNode.prototype.start, stop = AudioBufferSourceNode.prototype.stop;   // 録音の声(0.15秒より長い)だけ記録。シャッターの雑音(0.12秒以下)は除く
+      const nameOf = (s) => { const d = s.buffer ? s.buffer.duration : 0; return d > 2 ? "ready.mp3" : d > 0.33 ? "1.mp3" : d > 0.26 ? "3.mp3" : d > 0.15 ? "2.mp3" : null; };
+      AudioBufferSourceNode.prototype.start = function (...a) { const n = nameOf(this); if (n) { if (window.__playFail) throw new Error("blocked"); window.__played.push({ src: n, muted: false, t: performance.now() }); } return start.apply(this, a); };
+      AudioBufferSourceNode.prototype.stop = function (...a) { const n = nameOf(this); if (n) window.__paused.push({ src: n, muted: false }); return stop.apply(this, a); }; }
     Object.defineProperty(window, "speechSynthesis", { configurable: true, value: { speaking: false, pending: false, getVoices() { return [{ lang: "ja-JP" }, { lang: "en-US" }]; }, speak(u) { window.__said.push({ text: u.text, lang: u.lang, volume: u.volume, t: performance.now() }); if (window.__ttsError) setTimeout(() => u.onerror && u.onerror({ error: window.__ttsError }), 50); else { setTimeout(() => u.onstart && u.onstart({}), 50); setTimeout(() => u.onend && u.onend({}), 1500); } }, cancel() { window.__voiceCancels++; } } });
   ` });
   const said = () => ev(`window.__said.filter((x) => x.text.trim()).map((x) => x.text)`);
@@ -127,7 +131,9 @@ try {
   const hidden = (id) => ev(`document.getElementById("${id}").hidden`);
   // 自動撮影は、指定がなければ切って試す(自動撮影の試験は E で、auto= を付けて行う)
   const load = async (query = "") => { if (!query.includes("auto=")) query += (query ? "&" : "?") + "auto=0"; await send("Page.navigate", { url: BASE + query }); await sleep(200); await waitFor(`document.readyState === "complete" && !!window.__neck`, "読み込み").catch((e) => { throw new Error(e.message + (pageErrors.length ? " | 画面のエラー: " + pageErrors.join(" | ") : "")); }); };
-  const ready = () => waitFor(`window.__neck().ready && document.getElementById("video").videoWidth > 0 && !document.getElementById("shoot").disabled`, "準備", 60000);
+  // tap: 画面を1回さわる(これをするまで「撮影する」は押せない)。false なら、さわらずに、映像と部品の準備だけ待つ
+  const tap = () => ev(`document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); true`);
+  const ready = async (touch = true) => { if (touch) await tap(); await waitFor(`window.__neck().ready && document.getElementById("video").videoWidth > 0` + (touch ? ` && !document.getElementById("shoot").disabled` : ""), "準備", 60000); };
   const shoot = async (timer = "0") => { await set("timer", timer); await click("shoot"); await waitFor(`window.__neck().phase === "result"`, "結果", 40000); };
   const pixels = (want) => ev(`(() => { const c = document.getElementById("overlay"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && Math.abs(d[i] - ${want[0]}) < 30 && Math.abs(d[i + 1] - ${want[1]}) < 30 && Math.abs(d[i + 2] - ${want[2]}) < 30) n++; return n; })()`);
 
@@ -294,7 +300,7 @@ try {
   // 最初に OK になった時刻と、撮れた時刻を、画面の中で記録する
   const watch = () => ev(`(() => { window.__t = { ok: 0, shot: 0, shots: 0 }; let prev = ""; clearInterval(window.__w); window.__w = setInterval(() => { const n = window.__neck(); if (n.profile?.ok && !window.__t.ok) window.__t.ok = performance.now(); if (n.phase === "result" && prev !== "result") { window.__t.shot = performance.now(); window.__t.shots++; } prev = n.phase; }, 20); return true; })()`);
   await load("?gum=neck&seg=fake&nose=1&face=0.1&auto=default");
-  await ready(); await judged(`true`, "準備(自動撮影)"); await sleep(1500);
+  await ready(false); await judged(`true`, "準備(自動撮影)"); await sleep(1500);
   check("E1 はじめは「自動で撮る」にチェックが付いている。OK でない間は、撮らない", (await ev(`document.getElementById("auto").checked`)) && (await st()).phase === "live");
   // 開いてから一度も画面をさわっていない間は、OK が続いても、自動撮影を始めない(声と音が出せないため)
   await ev(`window.__said.length = 0; window.__played.length = 0; window.__turn = null; true`);
@@ -302,7 +308,11 @@ try {
   check("E0 画面を一度もさわっていない間は、OK が続いても、撮らず、声も出さず、「最初に、画面を1回さわってください」と案内する", (await st()).phase === "live" && (await ev(`window.__neck().profile.ok`)) && (await ev(`window.__played.length + window.__said.length`)) === 0 && /最初に、画面を1回さわってください/.test(await text("#guide")), (await text("#guide")) + JSON.stringify(await ev(`window.__played`)));
   await ev(`window.__turn = 0.1; true`);
   await sleep(1500);   // OK でない判定が続いて、数え始めが消えるまで待つ
-  await ev(`document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); window.__played.length = 0; window.__said.length = 0; true`);   // 指で、画面をさわった
+  check("E0b 画面をさわる前は、「撮影する」はグレー(押せない)", await ev(`document.getElementById("shoot").disabled`) && (await ev(`window.__neck().tapped`)) === false);
+  await tap();   // 指で、画面をさわった
+  await waitFor(`!document.getElementById("shoot").disabled && window.__neck().buffers === 4`, "さわった後は、押せる・声が読み込まれる", 8000);
+  await ev(`window.__played.length = 0; window.__said.length = 0; true`);
+  check("E0c 画面をさわって、声(4つ)を読み込むと、「撮影する」が押せる", !(await ev(`document.getElementById("shoot").disabled`)));
   await sleep(300);
   await watch();
   await ev(`window.__turn = null; true`);   // 横を向いた(OK になる)
@@ -379,6 +389,7 @@ try {
   check("V2 指を離した時(click)に、4つの録音の声を、音を消して一度だけ再生して準備し、読み上げも無音で準備する", unlock.played.length === 4 && unlock.played.every((x) => x.muted) && unlock.played.map((x) => x.src).sort().join() === "1.mp3,2.mp3,3.mp3,ready.mp3" && unlock.said.length === 1 && unlock.said[0].volume === 0, JSON.stringify(unlock));
   await ev(`document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); document.body.dispatchEvent(new Event("touchend", { bubbles: true })); true`);
   check("V3 2回目以降は、準備をやり直さない", (await ev(`window.__said.length + window.__played.length`)) === 5);
+  await waitFor(`window.__neck().buffers === 4`, "声の読み込み", 8000);
   await ev(`window.__said.length = 0; window.__played.length = 0; document.getElementById("voiceTest").click(); true`);
   await waitFor(`/録音の声: 再生が始まりました/.test(document.getElementById("voiceInfo").textContent)`, "声のテスト(録音の声の始まり)", 8000);
   await waitFor(`/読み上げに [0-9.]+ 秒かかりました/.test(document.getElementById("voiceInfo").textContent)`, "声のテスト(終わり)", 15000);
