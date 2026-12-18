@@ -1,12 +1,12 @@
 // app.js — カメラ、ガイド、タイマー撮影、切り分け、結果の表示。計算は neck.mjs。
 import { guideShape, searchRegion, cropPlan, maskReader, backContour, markContour, marksOnLine, analyzeNeck, resultTexts, frontSign, earShoulder } from "./neck.mjs";
 import { createSegmenter } from "./segment_setup.mjs";
-import { judgeFromMask, faceTurn, stepHold, AUTO, autoTotalMs, countNumber } from "./profile.mjs";
+import { judgeFromMask, faceTurn, stepHold, AUTO, autoTotalMs, countNumber, readyCall } from "./profile.mjs";
 import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-10";
+export const VERSION = "N1-11";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -121,8 +121,11 @@ function judgeNow(now, W, H) {
   const before = state.hold;
   state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now, { holdMs: autoTotalMs() }) : null;
   if (state.hold && !before) beep(660, 0.1);   // OK になった合図
-  if (!state.hold) { if (state.said !== null) stopVoice(); state.said = null; }
-  else { const n = state.hold.fire ? null : countNumber(state.hold.held); if (n && n !== state.said) { state.said = n; say(n); } }
+  if (!state.hold) { if (state.ready || state.said) stopVoice(); state.said = null; state.ready = false; }
+  else if (!state.hold.fire) {
+    if (readyCall(state.hold.held) && !state.ready) { state.ready = true; speak(READY, 1.2); }   // OK が 1秒続いた
+    const n = countNumber(state.hold.held); if (n && n !== state.said) { state.said = n; say(n); }   // 準備の言葉の後に、3・2・1
+  }
   showChecks();
   if (state.hold?.fire) { state.hold = null; capture(); }
 }
@@ -152,15 +155,31 @@ function beep(freq, sec) {
 
 // 声: 数字を「さん・に・いち」と読み上げる(端末の音声読み上げ)。使えない端末では、今までの音
 const WORDS = { 3: "さん", 2: "に", 1: "いち" };
-function say(n) {
+const READY = "撮影準備ができました。撮影します。";   // 約3秒(COUNT.readyMs)。長引くと、次の数字に切られる
+function speak(text, rate, fallback = [880, 0.12]) {
   const tts = window.speechSynthesis;
-  if (!tts || typeof SpeechSynthesisUtterance === "undefined") return beep(880, 0.12);
+  if (!tts || typeof SpeechSynthesisUtterance === "undefined") return beep(...fallback);
   try {
-    tts.cancel();   // 前の数字が残っていたら止めて、いまの数字をすぐ言う
-    const u = new SpeechSynthesisUtterance(WORDS[n]);
-    u.lang = "ja-JP"; u.rate = 1.1; u.volume = 1;
+    tts.cancel();   // 前の言葉が残っていたら止めて、いまの言葉をすぐ言う
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "ja-JP"; u.rate = rate; u.volume = 1;
     tts.speak(u);
-  } catch (e) { console.warn(e); beep(880, 0.12); }
+  } catch (e) { console.warn(e); beep(...fallback); }
+}
+const say = (n) => speak(WORDS[n], 1.1);
+
+// シャッター音(「カシャ」): 短いノイズを、2回(閉じる音と開く音)。音の準備ができていない時は、鳴らさない
+function shutter() {
+  state.shutters = (state.shutters || 0) + 1;
+  if (!audio) return;
+  const sr = audio.sampleRate, click = (at, len, freq, vol) => {
+    const buf = audio.createBuffer(1, Math.ceil(sr * len), sr), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
+    const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+    src.buffer = buf; f.type = "bandpass"; f.frequency.value = freq; f.Q.value = 0.8; g.gain.value = vol;
+    src.connect(f).connect(g).connect(audio.destination); src.start(audio.currentTime + at);
+  };
+  click(0, 0.05, 3200, 0.9); click(0.09, 0.08, 1700, 1);
 }
 function stopVoice() { try { window.speechSynthesis?.cancel(); } catch {} }
 
@@ -237,7 +256,7 @@ function startShoot() {
 function capture() {
   const W = video.videoWidth, H = video.videoHeight;
   photo.width = W; photo.height = H; pctx.drawImage(video, 0, 0, W, H);
-  state.phase = "busy"; beep(1320, 0.3); updateButtons();
+  state.phase = "busy"; shutter(); updateButtons();
   setText("guide", "撮れました。首の後ろの線を探しています");
   vctx.drawImage(photo, 0, 0); octx.clearRect(0, 0, W, H);
   setTimeout(analyze, 30);
@@ -284,7 +303,7 @@ function analyze() {
   updateButtons();
 }
 function backToLive(why = "") {
-  state.phase = "live"; state.result = null; state.profile = null; state.hold = null; state.said = null; stopVoice(); state.poseRaw = null; state.posePoints = []; showChecks(); showPose(); updateButtons();
+  state.phase = "live"; state.result = null; state.profile = null; state.hold = null; state.said = null; state.ready = false; stopVoice(); state.poseRaw = null; state.posePoints = []; showChecks(); showPose(); updateButtons();
   if (why) setText("guide", why);
 }
 function savePhoto() {
@@ -350,7 +369,7 @@ $("flip").addEventListener("click", () => { state.facingMode = state.facingMode 
 document.addEventListener("visibilitychange", () => { if (document.hidden && state.phase === "count") backToLive("画面が隠れたので、中止しました"); });
 window.__neck = () => ({
   poseReady: !!state.pose, pose: state.posePoints.map((p) => ({ i: p.i, name: p.name, x: p.x, y: p.y, v: p.v, shown: p.shown })),
-  phase: state.phase, ready: !!state.segment, faceReady: !!state.face, autoFacing: state.autoFacing,
+  phase: state.phase, shutters: state.shutters || 0, ready: !!state.segment, faceReady: !!state.face, autoFacing: state.autoFacing,
   profile: state.profile && { ok: state.profile.ok, facing: state.profile.facing, checks: state.profile.checks.map((c) => ({ id: c.id, ok: c.ok, value: c.value })) }, facingMode: state.facingMode, imageFacing: imageFacing(),
   result: state.result && JSON.parse(JSON.stringify(state.result)), region: state.region && { y0: state.region.y0, y1: state.region.y1, from: state.region.from, to: state.region.to },
 });
