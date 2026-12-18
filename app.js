@@ -6,7 +6,7 @@ import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-12";
+export const VERSION = "N1-13";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -122,7 +122,7 @@ function judgeNow(now, W, H) {
   state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now, { holdMs: autoTotalMs() }) : null;
   if (state.hold && !before) beep(660, 0.1);   // OK になった合図
   if (!state.hold) { if (state.ready) stopVoice(); state.ready = false; }
-  else if (!state.hold.fire && readyCall(state.hold.held) && !state.ready) { state.ready = true; speak(READY, 1.2); }   // OK が 1秒続いた
+  else if (!state.hold.fire && readyCall(state.hold.held) && !state.ready) { state.ready = true; speakReady(); }   // OK が 1秒続いた
   showChecks();
   if (state.hold?.fire) { state.hold = null; capture(); }
 }
@@ -152,7 +152,20 @@ function beep(freq, sec) {
 
 // 声: 数字を「さん・に・いち」と読み上げる(端末の音声読み上げ)。使えない端末では、今までの音
 const WORDS = { 3: "さん", 2: "に", 1: "いち" };
-const READY = "撮影準備ができました。撮影します。";   // 約3秒(COUNT.readyMs)。長引くと、撮った後まで続く
+const READY = "撮影準備ができました。撮影します。";   // 録音(voice/ready.mp3)と同じ言葉。録音が鳴らせない時の、端末の読み上げ用
+// 声: あらかじめ録音した音声(voice/*.mp3)を鳴らす。鳴らせない時は、端末の読み上げ、それも無ければ短い音
+const CLIPS = { ready: "voice/ready.mp3", 3: "voice/3.mp3", 2: "voice/2.mp3", 1: "voice/1.mp3" };
+const players = {};
+const clipPlayer = (name) => players[name] || (players[name] = Object.assign(new Audio(CLIPS[name]), { preload: "auto" }));
+// 声を始める。準備の再生(音を消した再生)の途中でも、本番の声を優先する(準備の終わりの処理で止めない)
+function startClip(a) { a._priming = false; a.muted = false; a.currentTime = 0; return a.play(); }
+function playClip(name, fallback) {
+  try {
+    for (const [k, p] of Object.entries(players)) if (k !== String(name) && !p.paused) p.pause();   // 別の声が鳴っていたら止める
+    const r = startClip(clipPlayer(name)); if (r?.catch) r.catch(() => fallback());
+  } catch { fallback(); }
+}
+const speakReady = () => playClip("ready", () => speak(READY, 1.2));
 function speak(text, rate, fallback = [880, 0.12]) {
   const tts = window.speechSynthesis;
   if (!tts || typeof SpeechSynthesisUtterance === "undefined") return beep(...fallback);
@@ -163,7 +176,7 @@ function speak(text, rate, fallback = [880, 0.12]) {
     tts.speak(u);
   } catch (e) { console.warn(e); beep(...fallback); }
 }
-const say = (n) => speak(WORDS[n], 1.1);
+const say = (n) => playClip(n, () => speak(WORDS[n], 1.1));
 
 // シャッター音(「カシャ」): 短いノイズを、2回(閉じる音と開く音)。音の準備ができていない時は、鳴らさない
 function shutter() {
@@ -178,10 +191,13 @@ function shutter() {
   };
   click(0, 0.05, 3200, 0.9); click(0.09, 0.08, 1700, 1);
 }
-function stopVoice() { try { window.speechSynthesis?.cancel(); } catch {} }
+function stopVoice() {
+  for (const p of Object.values(players)) try { p.pause(); } catch {}
+  try { window.speechSynthesis?.cancel(); } catch {}
+}
 
 // 音の準備は、画面を一度さわった時にする(さわる前は、ブラウザーが音を止めるため)
-let voiceReady = false;
+let voiceReady = false, clipsReady = false;
 function readyAudio(e) {
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!audio && Ctx) audio = new Ctx();
@@ -190,6 +206,14 @@ function readyAudio(e) {
   if (!voiceReady && window.speechSynthesis && typeof SpeechSynthesisUtterance !== "undefined") {   // 声も、さわった時に一度、無音で準備する(iPhone は、さわった後でないと声が出ない)
     voiceReady = true;
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; window.speechSynthesis.speak(u); } catch {}
+  }
+  if (!clipsReady) {   // 録音の声も、指を離した時に、音を消して一度だけ再生して準備する(iPhone は、音ごとに、さわった後の再生が要る)
+    clipsReady = true;
+    for (const name of Object.keys(CLIPS)) {
+      const a = clipPlayer(name); a.muted = true; a._priming = true;
+      let r; try { r = a.play(); } catch { r = Promise.reject(); }   // さわった時の処理の中で、すぐ再生する(iPhone の決まり)
+      Promise.resolve(r).then(() => { if (a._priming) { a.pause(); a.currentTime = 0; } a._priming = false; a.muted = false; }, () => { a._priming = false; a.muted = false; });   // 本番の声が始まっていたら、止めない
+    }
   }
 }
 
@@ -359,21 +383,33 @@ $("shoot").addEventListener("click", startShoot);
 $("auto").checked = new URLSearchParams(location.search).get("auto") !== "0";   // ?auto=0 は、自動撮影を切って始める
 $("auto").addEventListener("change", () => { state.hold = null; showChecks(); });
 for (const type of ["pointerdown", "touchend", "click"]) document.addEventListener(type, readyAudio);
-// 声のテスト: 押すと、自動撮影と同じ言葉を読み上げ、始まったか・かかった時間・エラーを画面に出す(聞こえない時の切り分け用)
-$("voiceTest").addEventListener("click", () => {
-  readyAudio();
+// 声のテスト: 押すと、録音の声と、端末の読み上げを、順に試す。始まったか・長さ・エラーを画面に出す(聞こえない時の切り分け用)
+function testSpeech(report) {
   const tts = window.speechSynthesis;
-  if (!tts || typeof SpeechSynthesisUtterance === "undefined") return setText("voiceInfo", "この端末(ブラウザー)は、声の読み上げに対応していません。合図は、短い音になります");
-  const voices = tts.getVoices?.() || [], head = "声 全" + voices.length + "個(日本語 " + voices.filter((v) => /^ja/i.test(v.lang)).length + "個)。";
+  if (!tts || typeof SpeechSynthesisUtterance === "undefined") return report("端末の読み上げ: 使えません");
+  const voices = tts.getVoices?.() || [], head = "端末の読み上げ: 声 全" + voices.length + "個(日本語 " + voices.filter((v) => /^ja/i.test(v.lang)).length + "個)。";
   const u = new SpeechSynthesisUtterance(READY), t0 = performance.now(), sec = () => (performance.now() - t0) / 1000;
   let started = null;
   u.lang = "ja-JP"; u.rate = 1.2; u.volume = 1;
-  u.onstart = () => { started = sec(); setText("voiceInfo", head + "読み上げが始まりました(" + started.toFixed(1) + "秒後)。聞こえていますか"); };
-  u.onend = () => setText("voiceInfo", head + (started === null ? "読み上げは、音が出ないまま終わりました。" : "読み上げに " + (sec() - started).toFixed(1) + " 秒かかりました(自動撮影は " + COUNT.readyMs / 1000 + " 秒の間に言います)。") + "聞こえなければ、マナーモードと音量を確かめてください");
-  u.onerror = (e) => setText("voiceInfo", head + "エラー: " + e.error);
-  setText("voiceInfo", head + "読み上げを依頼しました…");
-  try { if (tts.speaking || tts.pending) tts.cancel(); tts.speak(u); } catch (e) { setText("voiceInfo", head + "エラー: " + e.message); }
-  setTimeout(() => { if (started === null && /依頼しました/.test($("voiceInfo").textContent)) setText("voiceInfo", head + "3秒たっても始まりません。マナーモードと音量を確かめて、もう一度押してください"); }, 3000);
+  u.onstart = () => { started = sec(); report(head + "読み上げが始まりました(" + started.toFixed(1) + "秒後)。聞こえていますか"); };
+  u.onend = () => report(head + (started === null ? "読み上げは、音が出ないまま終わりました。" : "読み上げに " + (sec() - started).toFixed(1) + " 秒かかりました。") + "聞こえなければ、マナーモードと音量を確かめてください");
+  u.onerror = (e) => report(head + "エラー: " + e.error);
+  report(head + "読み上げを依頼しました…");
+  try { if (tts.speaking || tts.pending) tts.cancel(); tts.speak(u); } catch (e) { report(head + "エラー: " + e.message); }
+  setTimeout(() => { if (started === null && /依頼しました/.test($("voiceInfo").textContent)) report(head + "3秒たっても始まりません。マナーモードと音量を確かめて、もう一度押してください"); }, 3000);
+}
+$("voiceTest").addEventListener("click", () => {
+  readyAudio();
+  const lines = ["録音の声: 再生を依頼しました…", ""], show = () => setText("voiceInfo", lines.join("\n").trim());
+  const a = clipPlayer("ready"), ac = new AbortController(), once = { once: true, signal: ac.signal };
+  let nextDone = false;
+  const next = () => { if (nextDone) return; nextDone = true; ac.abort(); testSpeech((t) => { lines[1] = t; show(); }); };
+  a.addEventListener("playing", () => { lines[0] = "録音の声: 再生が始まりました(長さ " + a.duration.toFixed(1) + " 秒)。聞こえていますか"; show(); }, once);
+  a.addEventListener("ended", () => { lines[0] += "。終わりました"; show(); next(); }, once);
+  a.addEventListener("error", () => { lines[0] = "録音の声: ファイルを読み込めません"; show(); next(); }, once);
+  show();
+  try { const r = startClip(a); r?.catch?.((e) => { lines[0] = "録音の声: 再生できません(" + e.name + ")。画面をタップしてから、もう一度押してください"; show(); next(); }); }
+  catch (e) { lines[0] = "録音の声: エラー " + e.message; show(); next(); }
 });
 $("pose").addEventListener("change", showPose);
 $("cancel").addEventListener("click", () => backToLive("中止しました"));

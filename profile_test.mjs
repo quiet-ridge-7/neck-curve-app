@@ -77,7 +77,7 @@ for (const [W, H] of [[1280, 720], [720, 1280], [640, 480]]) {
   check("A1 OK が 1秒続くと撮る(0.2秒ごとの判定で、5回目まではまだ、6回目で撮る)", AUTO.holdMs === 1000 && !run([[0, ok], [200, ok], [400, ok], [600, ok], [800, ok]]).fire && run([[0, ok], [200, ok], [400, ok], [600, ok], [800, ok], [1000, ok]]).fire);
   check("A2 途中で1回でも OK でないと、数え直し", !run([[0, ok], [400, ok], [600, ng], [800, ok], [1600, ok]]).fire && run([[0, ok], [600, ng], [800, ok], [1800, ok]]).fire && run([[0, ok], [200, ng]]) === null);
   check("A4 声は、OK が 1秒続いたら「撮影準備ができました」と言う(その前は言わない)", !readyCall(0) && !readyCall(999) && readyCall(1000) && readyCall(2500));
-  check("A5 撮るのは、準備の声の後(1秒 + 3秒 = 4秒)。その手前では撮らない", COUNT.readyMs === 3000 && autoTotalMs() === 4000 && [0, 1000, 2000, 3000, 3800].every((t) => !stepHold({ since: 0, facing: ok.facing }, ok, t, { holdMs: autoTotalMs() }).fire) && stepHold({ since: 0, facing: ok.facing }, ok, 4000, { holdMs: autoTotalMs() }).fire);
+  check("A5 撮るのは、準備の声の後(1秒 + 3.5秒 = 4.5秒)。その手前では撮らない", COUNT.readyMs === 3500 && autoTotalMs() === 4500 && [0, 1000, 2000, 3000, 4300].every((t) => !stepHold({ since: 0, facing: ok.facing }, ok, t, { holdMs: autoTotalMs() }).fire) && stepHold({ since: 0, facing: ok.facing }, ok, 4500, { holdMs: autoTotalMs() }).fire);
   check("A3 向きが変わると、数え直し", !run([[0, ok], [800, { ok: true, facing: "right" }], [1200, { ok: true, facing: "right" }]]).fire && stepHold(null, null, 0) === null);
 }
 console.log(failures.length ? "\n失敗: " + failures.length : "\nすべて OK");

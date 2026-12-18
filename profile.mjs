@@ -109,7 +109,7 @@ export function judgeFromMask(mask, W, H, pose, turn, faceReady = true) {
 // ---- 自動撮影: 横顔の判定の OK が、途切れずに続いたら撮る ----
 export const AUTO = { holdMs: 1000 };
 // 自動撮影の流れ: OK が holdMs 続く → 声で「撮影準備ができました。撮影します。」(readyMs の間) → 撮る(シャッター音)
-export const COUNT = { readyMs: 3000 };
+export const COUNT = { readyMs: 3500 };   // 録音の「撮影準備ができました。撮影します。」は約 3.2秒
 export const autoTotalMs = () => AUTO.holdMs + COUNT.readyMs;
 // 「撮影準備ができました」と言う時か(OK が holdMs 続いた時)
 export const readyCall = (heldMs) => heldMs >= AUTO.holdMs;
