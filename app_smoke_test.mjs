@@ -332,7 +332,7 @@ try {
   await sleep(1800);
   check("E13 録音の声が鳴らせない時は、端末の読み上げで、同じ言葉を言う", (await said()).join("|") === "撮影準備ができました。撮影します。", JSON.stringify(await said()));
   await ev(`window.__turn = 0.1; window.__playFail = false; true`);
-  await sleep(600);
+  await sleep(1500);   // OK でない判定が 3回を超えて続くまで待つ(数え直しになる)
   // 声の途中で、判定が 0.2秒だけ途切れても、数え直さず、声も止めない
   await watch();
   await ev(`window.__said.length = 0; window.__played.length = 0; window.__paused.length = 0; window.__turn = null; true`);

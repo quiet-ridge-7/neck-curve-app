@@ -6,7 +6,7 @@ import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-14";
+export const VERSION = "N1-15";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -119,11 +119,13 @@ function judgeNow(now, W, H) {
   } catch (e) { console.error(e); state.profile = null; }
   // 自動撮影: 映像を見ている時だけ(タイマー中は、タイマーに任せる)。OK が 1秒続いたら、声で 3・2・1 と数えて撮る
   const before = state.hold;
-  state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now, { holdMs: autoTotalMs() }) : null;
-  if (!state.hold) { if (state.ready) stopVoice(); state.ready = false; }
-  else if (!state.hold.fire && readyCall(state.hold.held) && !state.ready) { state.ready = true; speakReady(); }   // OK が 1秒続いた
+  state.hold = state.phase === "live" && $("auto").checked ? stepHold(before, state.profile, now, { ...AUTO, holdMs: autoTotalMs() }) : null;
+  if (!state.hold || (before && state.hold.since !== before.since)) { if (state.ready) stopVoice(); state.ready = false; }   // 数え直し: 声を止める
+  if (state.hold && !state.hold.gap && !state.ready && readyCall(state.hold.held)) { state.ready = true; state.readyAt = now; speakReady(); }   // OK が 1秒続いた
   showChecks();
-  if (state.hold?.fire) { state.hold = null; capture(); }
+  if (state.hold?.fire && state.ready && now - state.readyAt >= COUNT.readyMs) { state.hold = null; capture(); }   // 声を言い終わる時間をおいて、撮る
+  state.judgeMs = performance.now() - now;
+  setText("version", "版: " + VERSION + "(判定 " + Math.round(state.judgeMs) + " ms)");
 }
 function showChecks() {
   const p = state.profile;
@@ -422,7 +424,7 @@ window.__neck = () => ({
   profile: state.profile && { ok: state.profile.ok, facing: state.profile.facing, checks: state.profile.checks.map((c) => ({ id: c.id, ok: c.ok, value: c.value })) }, facingMode: state.facingMode, imageFacing: imageFacing(),
   result: state.result && JSON.parse(JSON.stringify(state.result)), region: state.region && { y0: state.region.y0, y1: state.region.y1, from: state.region.from, to: state.region.to },
 });
-$("version").textContent = "版: " + VERSION;
+$("version").textContent = "版: " + VERSION;   // 判定が始まると、1回の判定にかかる時間も出す(遅い端末の確認用)
 showStatus(); updateButtons();
 requestAnimationFrame(loop);
 startCamera();

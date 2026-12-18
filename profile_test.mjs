@@ -75,13 +75,16 @@ for (const [W, H] of [[1280, 720], [720, 1280], [640, 480]]) {
   const ok = { ok: true, facing: "left" }, ng = { ok: false, facing: null };
   const run = (list) => list.reduce((h, [t, j]) => stepHold(h, j, t), null);
   check("A1 OK が 1秒続くと撮る(0.2秒ごとの判定で、5回目まではまだ、6回目で撮る)", AUTO.holdMs === 1000 && !run([[0, ok], [200, ok], [400, ok], [600, ok], [800, ok]]).fire && run([[0, ok], [200, ok], [400, ok], [600, ok], [800, ok], [1000, ok]]).fire);
-  check("A2 判定の途切れが 0.6秒以内なら、数え直さない(途切れの間は撮らない)。それより長い途切れでは、数え直し", AUTO.graceMs === 600 && run([[0, ok], [400, ok], [600, ng], [800, ok], [1000, ok]]).fire && !run([[0, ok], [200, ok], [400, ng], [600, ng]]).fire && run([[0, ok], [200, ok], [400, ng], [600, ng]]) !== null && run([[0, ok], [200, ok], [400, ng], [600, ng], [800, ng]]) !== null && run([[0, ok], [200, ok], [400, ng], [600, ng], [800, ng], [1000, ng]]) === null && !run([[0, ok], [200, ok], [400, ng], [900, ok], [1400, ok], [1600, ok]]).fire && run([[0, ok], [200, ng]]) !== null);
+  check("A2 OK でない判定が、続けて3回までなら、数え直さない(その間は撮らない)。4回続くと数え直し", AUTO.missMax === 3 && run([[0, ok], [400, ok], [600, ng], [800, ok], [1000, ok]]).fire && !run([[0, ok], [200, ok], [400, ng], [600, ng]]).fire && [[400, ng], [600, ng], [800, ng]].every((_, n) => run([[0, ok], [200, ok], ...[[400, ng], [600, ng], [800, ng]].slice(0, n + 1)]) !== null) && run([[0, ok], [200, ok], [400, ng], [600, ng], [800, ng], [1000, ng]]) === null && !run([[0, ok], [200, ok], [400, ng], [600, ng], [800, ng], [1000, ng], [1200, ok], [1400, ok]]).fire && run([[0, ok], [200, ng]]) !== null && run([[0, ok], [200, ng]]).miss === 1);
   check("A4 声は、OK が 1秒続いたら「撮影準備ができました」と言う(その前は言わない)", !readyCall(0) && !readyCall(999) && readyCall(1000) && readyCall(2500));
   const seq = (to) => Array.from({ length: to / 200 + 1 }, (_, i) => [i * 200, ok]);
   const runT = (list) => list.reduce((h, [t, j]) => stepHold(h, j, t, { ...AUTO, holdMs: autoTotalMs() }), null);
   check("A5 撮るのは、準備の声の後(1秒 + 3.5秒 = 4.5秒)。その手前では撮らない", COUNT.readyMs === 3500 && autoTotalMs() === 4500 && [0, 1000, 2000, 3000, 4200, 4400].every((t) => !runT(seq(t)).fire) && runT(seq(4600)).fire);
+  const slow = (ms, to) => Array.from({ length: Math.floor(to / ms) + 1 }, (_, i) => [i * ms, ok]);
   const gap = [...seq(1800), [2000, ng], [2200, ng], ...seq(4600).filter(([t]) => t >= 2400)], r6 = runT(gap);
   check("A6 声の途中の短い途切れ(0.4秒)では、数え直さず、同じ時刻(最初の OK から 4.5秒)に撮る", r6.fire && r6.since === 0 && !runT(gap.filter(([t]) => t <= 4400)).fire);
+  check("A7 判定が遅い端末(0.7秒ごと)でも、OK が続けば、同じように撮れる(途切れなしなら、間の長さで数え直さない)", runT(slow(700, 4200)).fire === false && runT(slow(700, 4900)).fire && runT(slow(700, 4900)).since === 0 && runT(slow(1200, 4800)).since === 0 && runT(slow(1200, 4800)).fire);
+  check("A8 判定の間が 2.5秒より空いたら(画面が隠れた等)、数え直す。1回の途切れのあとが遅い端末でも、3回までなら続く", runT([[0, ok], [3000, ok]]).since === 3000 && runT([[0, ok], [3000, ng]]) === null && runT([[0, ok], [700, ng], [1400, ok]]).since === 0);
   check("A3 向きが変わると、数え直し", !run([[0, ok], [800, { ok: true, facing: "right" }], [1200, { ok: true, facing: "right" }]]).fire && stepHold(null, null, 0) === null);
 }
 console.log(failures.length ? "\n失敗: " + failures.length : "\nすべて OK");

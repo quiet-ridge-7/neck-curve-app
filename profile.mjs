@@ -107,7 +107,7 @@ export function judgeFromMask(mask, W, H, pose, turn, faceReady = true) {
 }
 
 // ---- 自動撮影: 横顔の判定の OK が、途切れずに続いたら撮る ----
-export const AUTO = { holdMs: 1000, graceMs: 600 };   // graceMs: 判定の途切れが、これ以内なら、数え直さない
+export const AUTO = { holdMs: 1000, missMax: 3, stallMs: 2500 };   // missMax: 続けて OK でなくても、数え直さない判定の回数(0.2秒ごとなら約0.6秒)。stallMs: 判定の間がこれより空いたら(画面が隠れた等)、数え直す
 // 自動撮影の流れ: OK が holdMs 続く → 声で「撮影準備ができました。撮影します。」(readyMs の間) → 撮る(シャッター音)
 export const COUNT = { readyMs: 3500 };   // 録音の「撮影準備ができました。撮影します。」は約 3.2秒
 export const autoTotalMs = () => AUTO.holdMs + COUNT.readyMs;
@@ -115,13 +115,14 @@ export const autoTotalMs = () => AUTO.holdMs + COUNT.readyMs;
 export const readyCall = (heldMs) => heldMs >= AUTO.holdMs;
 
 // 判定のたびに呼ぶ。hold: 前の結果(なければ null)。
-//   OK でない判定は、前の OK から graceMs 以内なら、数え直さない(一瞬の途切れで、声が止まらないように。その間は撮らない)。
-//   それより長い途切れや、向きが変わった時は、数え直し。
-//   戻り値: null、または { since, lastOk, facing, held(続いた ms), fire(撮る), gap(途切れ中) }
+//   OK でない判定が、続けて missMax 回までなら、数え直さない(一瞬の途切れで、声が止まらないように。その間は撮らない)。
+//   それより多く途切れた時、向きが変わった時、判定の間が stallMs より空いた時は、数え直し。
+//   (時間でなく回数で数えるのは、判定が遅い端末で、1回の途切れが長い時間になって、いつまでも撮れなくならないようにするため)
+//   戻り値: null、または { since(数え始め), last(前の判定の時刻), miss(続けて OK でない回数), facing, held(続いた ms), fire(撮る), gap(途切れ中) }
 export function stepHold(hold, judgement, now, opt = AUTO) {
-  const grace = opt.graceMs ?? AUTO.graceMs;
-  if (!judgement?.ok) return hold && now - hold.lastOk <= grace ? { ...hold, held: now - hold.since, fire: false, gap: true } : null;
-  const alive = hold && hold.facing === judgement.facing && now - hold.lastOk <= grace;
-  const since = alive ? hold.since : now;
-  return { since, lastOk: now, facing: judgement.facing, held: now - since, fire: now - since >= opt.holdMs, gap: false };
+  const missMax = opt.missMax ?? AUTO.missMax, stall = opt.stallMs ?? AUTO.stallMs;
+  const live = !!hold && now - hold.last <= stall;
+  if (!judgement?.ok) return live && hold.miss < missMax ? { ...hold, last: now, miss: hold.miss + 1, held: now - hold.since, fire: false, gap: true } : null;
+  const since = live && hold.facing === judgement.facing ? hold.since : now;
+  return { since, last: now, miss: 0, facing: judgement.facing, held: now - since, fire: now - since >= opt.holdMs, gap: false };
 }
