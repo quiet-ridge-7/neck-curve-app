@@ -305,14 +305,14 @@ try {
   // 開いてから一度も画面をさわっていない間は、OK が続いても、自動撮影を始めない(声と音が出せないため)
   await ev(`window.__said.length = 0; window.__played.length = 0; window.__turn = null; true`);
   await sleep(2600);
-  check("E0 画面を一度もさわっていない間は、OK が続いても、撮らず、声も出さず、「最初に、画面を1回さわってください」と案内する", (await st()).phase === "live" && (await ev(`window.__neck().profile.ok`)) && (await ev(`window.__played.length + window.__said.length`)) === 0 && /最初に、画面を1回さわってください/.test(await text("#guide")), (await text("#guide")) + JSON.stringify(await ev(`window.__played`)));
+  check("E0 画面を一度もさわっていない間は、OK が続いても、撮らず、声も出さず、「はじめる」を押すよう案内する", (await st()).phase === "live" && (await ev(`window.__neck().profile.ok`)) && (await ev(`window.__played.length + window.__said.length`)) === 0 && /最初に、画面の中の「はじめる」を押してください/.test(await text("#guide")), (await text("#guide")) + JSON.stringify(await ev(`window.__played`)));
   await ev(`window.__turn = 0.1; true`);
   await sleep(1500);   // OK でない判定が続いて、数え始めが消えるまで待つ
-  check("E0b 画面をさわる前は、「撮影する」はグレー(押せない)", await ev(`document.getElementById("shoot").disabled`) && (await ev(`window.__neck().tapped`)) === false);
-  await tap();   // 指で、画面をさわった
+  check("E0b 最初は、大きな「はじめる」ボタンが見えて、「撮影する」はグレー(押せない)", await ev(`document.getElementById("shoot").disabled`) && (await ev(`window.__neck().tapped`)) === false && !(await hidden("start")) && (await text("#start")) === "はじめる" && (await ev(`(() => { const r = document.getElementById("start").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return r.width >= 150 && r.height >= 50 && r.left >= s.left && r.right <= s.right && r.top >= s.top && r.bottom <= s.bottom && Math.abs((r.left + r.right) / 2 - (s.left + s.right) / 2) < 3; })()`)));
+  await click("start");   // 「はじめる」を押した
   await waitFor(`!document.getElementById("shoot").disabled && window.__neck().buffers === 4`, "さわった後は、押せる・声が読み込まれる", 8000);
   await ev(`window.__played.length = 0; window.__said.length = 0; true`);
-  check("E0c 画面をさわって、声(4つ)を読み込むと、「撮影する」が押せる", !(await ev(`document.getElementById("shoot").disabled`)));
+  check("E0c 「はじめる」を押すと、ボタンが消え、声(4つ)を読み込んで、「撮影する」が押せる", !(await ev(`document.getElementById("shoot").disabled`)) && (await hidden("start")));
   await sleep(300);
   await watch();
   await ev(`window.__turn = null; true`);   // 横を向いた(OK になる)

@@ -6,7 +6,7 @@ import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-17";
+export const VERSION = "N1-18";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
@@ -292,6 +292,7 @@ function drawMarks(ctx, r, k, flip) {
 // ---- 撮影と、線の取り出し ----
 function updateButtons() {
   const p = state.phase;
+  $("start").hidden = !!state.tapped;   // 「はじめる」: 最初の1回だけ。押すと(画面をさわると)消える
   $("shoot").hidden = p !== "live";
   $("shoot").disabled = !state.segment || !video.videoWidth || !state.tapped || !state.voiceSettled;   // 最初は、画面を1回さわって、声の準備ができるまで、グレー
   $("cancel").hidden = p !== "count";
@@ -408,7 +409,7 @@ function loop() {
     setText("count", String(left));
     if (left !== state.lastBeep) { state.lastBeep = left; if (left <= 3) say(left); else beep(660, 0.12); }
     setText("guide", "あと " + left + " 秒\n" + (state.profile?.ok ? "横顔になっています。じっとしてください" : state.profile?.message || "カメラに真横を向けてください"));
-  } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : !state.tapped ? "最初に、画面を1回さわってください(声と音を出す準備です。それまで「撮影する」は押せません)" : state.profile?.ok ? ($("auto").checked ? "横顔になっています。そのまま動かないでください(自動で撮ります)" : "横顔になっています。「撮影する」を押してください") : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
+  } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : !state.tapped ? "最初に、画面の中の「はじめる」を押してください(声と音を出す準備です。それまで「撮影する」は押せません)" : state.profile?.ok ? ($("auto").checked ? "横顔になっています。そのまま動かないでください(自動で撮ります)" : "横顔になっています。「撮影する」を押してください") : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
 }
 
 // ---- つなぎ ----
