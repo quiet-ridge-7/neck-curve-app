@@ -17,9 +17,15 @@
   <main>
     <p id="guide" aria-live="polite">カメラを準備しています</p>
     <div class="row">
-      <button id="shoot" type="button" disabled>撮影する</button>
-      <button id="cancel" type="button" hidden>中止</button>
-      <button id="again" type="button" hidden>撮り直す</button>
+      <button id="again" type="button" hidden>再撮影</button>
+    </div>
+    <div class="stagebox">
+      <div id="stage">
+        <video id="video" autoplay playsinline muted></video>
+        <canvas id="view"></canvas>
+        <canvas id="overlay"></canvas>
+        <button id="start" type="button">はじめる</button>
+      </div>
     </div>
     <div class="row settings">
       <label for="facing">画面の中の顔の向き</label>
@@ -28,31 +34,14 @@
         <option value="left">← 左向き</option>
         <option value="right">右向き →</option>
       </select>
-      <label for="timer">タイマー</label>
-      <select id="timer">
-        <option value="0">なし</option>
-        <option value="3">3 秒</option>
-        <option value="5" selected>5 秒</option>
-        <option value="10">10 秒</option>
-      </select>
       <button id="flip" type="button" class="sub">カメラを切り替える</button>
       <button id="voiceTest" type="button" class="sub">声のテスト</button>
-      <label class="check"><input id="auto" type="checkbox" checked>横顔が1秒続いたら、声で知らせて自動で撮る</label>
       <label class="check"><input id="pose" type="checkbox" checked>姿勢の点を表示する</label>
     </div>
     <p id="voiceInfo"></p>
     <div id="judgeBox">
       <p id="judge" class="judge">横顔の判定: —</p>
       <ul id="checks"></ul>
-    </div>
-    <div class="stagebox">
-      <div id="stage">
-        <video id="video" autoplay playsinline muted></video>
-        <canvas id="view"></canvas>
-        <canvas id="overlay"></canvas>
-        <div id="count" hidden></div>
-        <button id="start" type="button">はじめる</button>
-      </div>
     </div>
     <p id="status" class="note">カメラを準備しています</p>
     <div id="poseBox">
@@ -78,7 +67,7 @@
       <li>「横顔の判定」の4つに ✓ が付くと OK です(点線も緑になります)。OK が1秒続くと、「撮影準備ができました。撮影します。」と声で言い、「カシャ」という音とともに自動で撮ります(OK になってから約4.5秒かかります。その間に OK が、判定3回(約0.6秒)より長く途切れたら、数え直しです。声と音を出すには、先に画面を指で一度タップしてください。最初に、画面の中の「はじめる」を押してください(声と音を出す準備です)。声は、あらかじめ録音した音声です。聞こえない時は、「声のテスト」を押すと、原因の手がかりが出ます。マナーモードでは、聞こえないことがあります)。「撮影する」を押して、タイマーで撮ることもできます。基準の数字は仮の値です。</li>
       <li>カメラに<b>真横</b>を向け、点線の形に頭と首を合わせます。背すじは、いつもの姿勢のままにします。</li>
       <li><b>髪は首にかからないようにまとめ</b>、えりの低い服にします。背景は、無地で、髪や服と違う色がよく取れます。</li>
-      <li>横を向くと画面が見えないので、タイマーを使います。残りの秒は音でも知らせます。だれかに背面カメラで撮ってもらうと、合わせやすくなります。</li>
+      <li>横を向くと画面が見えないので、自動で撮ります。撮る時は、声と「カシャ」で知らせます。撮り直す時は、「再撮影」を押します。だれかに背面カメラで撮ってもらうと、合わせやすくなります。</li>
       <li>数字は、ガイドとの合わせ方や姿勢で変わります。比べる時は、同じ条件で撮ってください。</li>
     </ul>
   </main>

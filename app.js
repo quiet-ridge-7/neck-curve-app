@@ -6,14 +6,15 @@ import { createFaceLandmarker } from "./face_setup.mjs";
 import { createPose } from "./pose_setup.mjs";
 import { posePoints, poseSummary } from "./pose.mjs";
 
-export const VERSION = "N1-18";
+export const VERSION = "N1-19";
 const JUDGE_MS = 200;   // 横顔の判定をする間隔
+const AUTO_ON = new URLSearchParams(location.search).get("auto") !== "0";   // 撮るのは、自動撮影だけ。試験のために、?auto=0 で自動撮影を切れる
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), vctx = view.getContext("2d"), overlay = $("overlay"), octx = overlay.getContext("2d");
 const photo = document.createElement("canvas"), pctx = photo.getContext("2d", { willReadFrequently: true });
 const crop = document.createElement("canvas"), cctx = crop.getContext("2d", { willReadFrequently: true });
 // phase: live(映像)→ count(タイマー)→ busy(線を探す)→ result(結果)
-const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, countEnd: 0, lastBeep: 0, result: null, region: null, face: null, profile: null, autoFacing: null, judgeAt: 0, hold: null, pose: null, poseRaw: null, posePoints: [], poseError: false };
+const state = { phase: "live", segment: null, segText: "切り分けの部品を準備しています", camera: "カメラを準備しています", facingMode: "user", stream: null, camToken: 0, result: null, region: null, face: null, profile: null, autoFacing: null, judgeAt: 0, hold: null, pose: null, poseRaw: null, posePoints: [], poseError: false };
 let audio = null;
 
 const setText = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -119,7 +120,7 @@ function judgeNow(now, W, H) {
   } catch (e) { console.error(e); state.profile = null; }
   // 自動撮影: 映像を見ている時だけ(タイマー中は、タイマーに任せる)。OK が 1秒続いたら、声で 3・2・1 と数えて撮る
   const before = state.hold;
-  state.hold = state.phase === "live" && $("auto").checked && state.tapped ? stepHold(before, state.profile, now, { ...AUTO, holdMs: autoTotalMs() }) : null;
+  state.hold = state.phase === "live" && AUTO_ON && state.tapped ? stepHold(before, state.profile, now, { ...AUTO, holdMs: autoTotalMs() }) : null;
   if (!state.hold || (before && state.hold.since !== before.since)) { if (state.ready) stopVoice(); state.ready = false; }   // 数え直し: 声を止める
   if (state.hold && !state.hold.gap && !state.ready && readyCall(state.hold.held)) { state.ready = true; state.readyAt = now; speakReady(); }   // OK が 1秒続いた
   showChecks();
@@ -151,11 +152,10 @@ function beep(freq, sec) {
   osc.start(); osc.stop(audio.currentTime + sec);
 }
 
-// 声: 数字を「さん・に・いち」と読み上げる(端末の音声読み上げ)。使えない端末では、今までの音
-const WORDS = { 3: "さん", 2: "に", 1: "いち" };
+// 声: 「撮影準備ができました。撮影します。」(録音。鳴らせない時は、端末の読み上げ、それも無ければ短い音)
 const READY = "撮影準備ができました。撮影します。";   // 録音(voice/ready.mp3)と同じ言葉。録音が鳴らせない時の、端末の読み上げ用
 // 声: あらかじめ録音した音声(voice/*.mp3)を鳴らす。鳴らせない時は、端末の読み上げ、それも無ければ短い音
-const CLIPS = { ready: "voice/ready.mp3", 3: "voice/3.mp3", 2: "voice/2.mp3", 1: "voice/1.mp3" };
+const CLIPS = { ready: "voice/ready.mp3" };
 const buffers = {};   // 録音の声を、読み込んで開いた物(Web Audio で鳴らす。iPhone でも、「カシャ」と同じように鳴る)
 let live = [], buffersStarted = false;
 const decode = (ab) => new Promise((ok, ng) => { const p = audio.decodeAudioData(ab, ok, ng); p?.then?.(ok, ng); });
@@ -199,7 +199,6 @@ function speak(text, rate, fallback = [880, 0.12]) {
     tts.speak(u);
   } catch (e) { console.warn(e); beep(...fallback); }
 }
-const say = (n) => playClip(n, () => speak(WORDS[n], 1.1));
 
 // シャッター音(「カシャ」): 「カ」= 高い雑音の短い破裂 + 低い「コトッ」(ミラー)。70ミリ秒後に「シャ」= 帯の雑音 + 小さい「コトッ」(幕)
 function shutter() {
@@ -293,22 +292,13 @@ function drawMarks(ctx, r, k, flip) {
 function updateButtons() {
   const p = state.phase;
   $("start").hidden = !!state.tapped;   // 「はじめる」: 最初の1回だけ。押すと(画面をさわると)消える
-  $("shoot").hidden = p !== "live";
-  $("shoot").disabled = !state.segment || !video.videoWidth || !state.tapped || !state.voiceSettled;   // 最初は、画面を1回さわって、声の準備ができるまで、グレー
-  $("cancel").hidden = p !== "count";
-  $("again").hidden = p !== "result";
-  for (const id of ["facing", "timer", "flip", "auto", "pose"]) $(id).disabled = p !== "live";
+  $("again").hidden = p !== "result";   // 「再撮影」は、撮った後だけ
+  for (const id of ["facing", "flip", "pose"]) $(id).disabled = p !== "live";
   $("result").hidden = p !== "result";
-  $("judgeBox").hidden = p !== "live" && p !== "count";
-  $("count").hidden = p !== "count";
+  $("judgeBox").hidden = p !== "live";
 }
-function startShoot() {
-  if (state.phase !== "live" || !state.segment || !video.videoWidth) return;
-  readyAudio();
-  const sec = Number($("timer").value);
-  if (!sec) return capture();
-  state.phase = "count"; state.countEnd = performance.now() + sec * 1000; state.lastBeep = 0; updateButtons();
-}
+// 撮るのは、自動撮影だけ(画面に「撮影する」ボタンは無い)。これは、試験のための、すぐ撮る入口
+window.__capture = () => { if (state.phase === "live" && state.segment && video.videoWidth) capture(); };
 function capture() {
   const W = video.videoWidth, H = video.videoHeight;
   photo.width = W; photo.height = H; pctx.drawImage(video, 0, 0, W, H);
@@ -403,19 +393,10 @@ function loop() {
   if (state.phase === "busy") return;   // 自動で撮った時は、写真の上に映像やガイドを描かない
   drawGuide();
   updateButtons();
-  if (state.phase === "count") {
-    const left = Math.ceil((state.countEnd - now) / 1000);
-    if (left <= 0) return capture();
-    setText("count", String(left));
-    if (left !== state.lastBeep) { state.lastBeep = left; if (left <= 3) say(left); else beep(660, 0.12); }
-    setText("guide", "あと " + left + " 秒\n" + (state.profile?.ok ? "横顔になっています。じっとしてください" : state.profile?.message || "カメラに真横を向けてください"));
-  } else setText("guide", !state.segment ? "切り分けの部品を準備しています" : !state.tapped ? "最初に、画面の中の「はじめる」を押してください(声と音を出す準備です。それまで「撮影する」は押せません)" : state.profile?.ok ? ($("auto").checked ? "横顔になっています。そのまま動かないでください(自動で撮ります)" : "横顔になっています。「撮影する」を押してください") : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
+  setText("guide", !state.segment ? "切り分けの部品を準備しています" : !state.tapped ? "最初に、画面の中の「はじめる」を押してください(声と音を出す準備です)" : state.profile?.ok ? (AUTO_ON ? "横顔になっています。そのまま動かないでください(自動で撮ります)" : "横顔になっています") : state.profile?.message || "カメラに真横を向けて、点線の形に合わせてください");
 }
 
 // ---- つなぎ ----
-$("shoot").addEventListener("click", startShoot);
-$("auto").checked = new URLSearchParams(location.search).get("auto") !== "0";   // ?auto=0 は、自動撮影を切って始める
-$("auto").addEventListener("change", () => { state.hold = null; showChecks(); });
 for (const type of ["pointerdown", "touchend", "click"]) document.addEventListener(type, readyAudio);
 // 声のテスト: 押すと、録音の声と、端末の読み上げを、順に試す。始まったか・長さ・エラーを画面に出す(聞こえない時の切り分け用)
 function testSpeech(report) {
@@ -452,13 +433,11 @@ $("voiceTest").addEventListener("click", () => {
   catch (e) { lines[0] = "録音の声: エラー " + e.message; show(); next(); }
 });
 $("pose").addEventListener("change", showPose);
-$("cancel").addEventListener("click", () => backToLive("中止しました"));
 $("again").addEventListener("click", () => backToLive());
 $("save").addEventListener("click", savePhoto);
 $("flip").addEventListener("click", () => { state.facingMode = state.facingMode === "user" ? "environment" : "user"; state.autoFacing = null; state.profile = null; state.hold = null; state.poseRaw = null; state.posePoints = []; showChecks(); showPose(); startCamera(); });
-document.addEventListener("visibilitychange", () => { if (document.hidden && state.phase === "count") backToLive("画面が隠れたので、中止しました"); });
 window.__neck = () => ({
-  poseReady: !!state.pose, buffers: Object.keys(buffers).length, tapped: !!state.tapped, pose: state.posePoints.map((p) => ({ i: p.i, name: p.name, x: p.x, y: p.y, v: p.v, shown: p.shown })),
+  poseReady: !!state.pose, voiceSettled: !!state.voiceSettled, buffers: Object.keys(buffers).length, tapped: !!state.tapped, pose: state.posePoints.map((p) => ({ i: p.i, name: p.name, x: p.x, y: p.y, v: p.v, shown: p.shown })),
   phase: state.phase, shutters: state.shutters || 0, ready: !!state.segment, faceReady: !!state.face, autoFacing: state.autoFacing,
   profile: state.profile && { ok: state.profile.ok, facing: state.profile.facing, checks: state.profile.checks.map((c) => ({ id: c.id, ok: c.ok, value: c.value })) }, facingMode: state.facingMode, imageFacing: imageFacing(),
   result: state.result && JSON.parse(JSON.stringify(state.result)), region: state.region && { y0: state.region.y0, y1: state.region.y1, from: state.region.from, to: state.region.to },

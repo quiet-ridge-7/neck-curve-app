@@ -133,8 +133,8 @@ try {
   const load = async (query = "") => { if (!query.includes("auto=")) query += (query ? "&" : "?") + "auto=0"; await send("Page.navigate", { url: BASE + query }); await sleep(200); await waitFor(`document.readyState === "complete" && !!window.__neck`, "読み込み").catch((e) => { throw new Error(e.message + (pageErrors.length ? " | 画面のエラー: " + pageErrors.join(" | ") : "")); }); };
   // tap: 画面を1回さわる(これをするまで「撮影する」は押せない)。false なら、さわらずに、映像と部品の準備だけ待つ
   const tap = () => ev(`document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); true`);
-  const ready = async (touch = true) => { if (touch) await tap(); await waitFor(`window.__neck().ready && document.getElementById("video").videoWidth > 0` + (touch ? ` && !document.getElementById("shoot").disabled` : ""), "準備", 60000); };
-  const shoot = async (timer = "0") => { await set("timer", timer); await click("shoot"); await waitFor(`window.__neck().phase === "result"`, "結果", 40000); };
+  const ready = async (touch = true) => { if (touch) await tap(); await waitFor(`window.__neck().ready && document.getElementById("video").videoWidth > 0` + (touch ? ` && window.__neck().voiceSettled` : ""), "準備", 60000); };
+  const shoot = async () => { await ev(`window.__capture(); true`); await waitFor(`window.__neck().phase === "result"`, "結果", 40000); };   // 「撮影する」ボタンは無いので、試験用の入口で撮る
   const pixels = (want) => ev(`(() => { const c = document.getElementById("overlay"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && Math.abs(d[i] - ${want[0]}) < 30 && Math.abs(d[i + 1] - ${want[1]}) < 30 && Math.abs(d[i + 2] - ${want[2]}) < 30) n++; return n; })()`);
 
   // ---- A. 本物の切り分けの部品 ----
@@ -163,26 +163,16 @@ try {
   // ---- B. 偽の切り分けで、流れと数字 ----
   await load("?gum=neck&seg=fake");
   await ready();
-  check("B1 はじめは、顔の向き「自動」、タイマー 5 秒。結果の欄と「撮り直す」は出ていない", (await ev(`document.getElementById("facing").value + document.getElementById("timer").value`)) === "auto5" && (await hidden("result")) && (await hidden("again")) && (await hidden("cancel")));
+  check("B1 はじめは、顔の向き「自動」。結果の欄と「再撮影」は出ていない。「撮影する」「中止」「タイマー」「自動のチェック」は、画面に無い", (await ev(`document.getElementById("facing").value`)) === "auto" && (await hidden("result")) && (await hidden("again")) && (await ev(`["shoot", "cancel", "timer", "auto", "count"].every((i) => !document.getElementById(i))`)) && /再撮影/.test(await text("#again")));
   await set("facing", "left");
   check("B2 前面カメラ(鏡)では、画面の向きと写真の向きが逆になる", (await st()).imageFacing === "right");
   await set("facing", "right");
   check("B3 画面で「右向き」を選ぶと、写真の中では左向き", (await st()).imageFacing === "left");
-  await set("timer", "3");
-  await click("shoot");
-  await sleep(300);
-  const cnt = { phase: (await st()).phase, num: await text("#count"), guide: await text("#guide"), cancel: await hidden("cancel"), dis: await ev(`["facing","timer","flip"].every((i) => document.getElementById(i).disabled)`) };
-  check("B4 タイマー中は、大きな数字と案内が出て、「中止」が出る。設定は変えられない", cnt.phase === "count" && cnt.num === "3" && /あと 3 秒/.test(cnt.guide) && !cnt.cancel && cnt.dis, JSON.stringify(cnt));
-  await click("cancel");
-  await sleep(300);
-  check("B5 「中止」で、撮らずに、映像に戻る", (await st()).phase === "live" && (await st()).result === null && (await hidden("count")));
-  const t0 = Date.now();
-  await shoot("3");
-  const took = Date.now() - t0;
+  await shoot();
   const r = (await st()).result;
-  check("B6 タイマー 3 秒の後に撮れて、首の後ろの線が取れる。くぼみは、絵のとおり(11.1% ± 2)、傾きは 0 ± 2 度", took >= 2900 && r.ok && Math.abs(r.metrics.depthPct - 11.1) < 2 && Math.abs(r.metrics.tiltDeg) < 2, took + " " + JSON.stringify(r.metrics && [r.metrics.depthPct, r.metrics.tiltDeg, r.found]));
-  const shown = { depth: await text("#nDepth"), at: await text("#nAt"), tilt: await text("#nTilt"), found: await text("#nFound"), verdict: await text("#verdict"), again: await hidden("again"), shootH: await hidden("shoot") };
-  check("B7 数字(くぼみ %、高さ、傾き、取れた割合)と文が出て、「撮り直す」に変わる", /^くぼみ \d+\.\d %$/.test(shown.depth) && /^上から \d+ %$/.test(shown.at) && /度$/.test(shown.tilt) && /%$/.test(shown.found) && /線が取れました/.test(shown.verdict) && !shown.again && shown.shootH, JSON.stringify(shown));
+  check("B6 撮れて、首の後ろの線が取れる。くぼみは、絵のとおり(11.1% ± 2)、傾きは 0 ± 2 度", r.ok && Math.abs(r.metrics.depthPct - 11.1) < 2 && Math.abs(r.metrics.tiltDeg) < 2, JSON.stringify(r.metrics && [r.metrics.depthPct, r.metrics.tiltDeg, r.found]));
+  const shown = { depth: await text("#nDepth"), at: await text("#nAt"), tilt: await text("#nTilt"), found: await text("#nFound"), verdict: await text("#verdict"), again: await hidden("again") };
+  check("B7 数字(くぼみ %、高さ、傾き、取れた割合)と文が出て、「撮り直す」に変わる", /^くぼみ \d+\.\d %$/.test(shown.depth) && /^上から \d+ %$/.test(shown.at) && /度$/.test(shown.tilt) && /%$/.test(shown.found) && /線が取れました/.test(shown.verdict) && !shown.again, JSON.stringify(shown));
   const green = await pixels([61, 220, 132]), yellow = await pixels([255, 213, 79]);
   check("B8 写真の上に、緑の線と、黄色の深さの印が描かれる", green > 200 && yellow > 30, JSON.stringify([green, yellow]));
   const frozen = await ev(`document.getElementById("view").toDataURL().length`); await sleep(400);
@@ -199,7 +189,7 @@ try {
   const saved = await ev(`window.__saved`);
   check("B11 「保存」を押すと、日時の名前の PNG が 1つ", saved.length === 1 && /^neck_\d{8}_\d{6}\.png$/.test(saved[0]), JSON.stringify(saved));
   await click("again"); await sleep(400);
-  check("B12 「撮り直す」で、映像とガイドに戻る。結果は消える", (await st()).phase === "live" && (await hidden("result")) && (await st()).result === null && !(await hidden("shoot")));
+  check("B12 「撮り直す」で、映像とガイドに戻る。結果は消える", (await st()).phase === "live" && (await hidden("result")) && (await st()).result === null);
 
   // 向きを間違えた時、背面カメラ、人がいない、縦長
   await set("facing", "left");
@@ -220,8 +210,8 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await load("?gum=neck&seg=fake&portrait=1");
   await ready(); await set("facing", "right"); await sleep(400);
-  const p = await ev(`(() => { const v = document.getElementById("view").getBoundingClientRect(), o = document.getElementById("overlay").getBoundingClientRect(), s = document.getElementById("shoot").getBoundingClientRect(); return { w: Math.round(v.width), h: Math.round(v.height), same: [v.left, v.top, v.width, v.height].map(Math.round).join() === [o.left, o.top, o.width, o.height].map(Math.round).join(), over: document.documentElement.scrollWidth, shootBottom: Math.round(s.bottom), vh: innerHeight }; })()`);
-  check("C1 縦持ちのスマホ(390 × 844)に縦長の映像: 高さは画面の 68% 以内で、縦横比 9:16。ガイドの絵と一致。はみ出さない。「撮影する」は、最初の画面の中", p.h <= p.vh * 0.68 + 1 && Math.abs(p.w / p.h - 9 / 16) < 0.02 && p.same && p.over <= 390 && p.shootBottom < p.vh, JSON.stringify(p));
+  const p = await ev(`(() => { const v = document.getElementById("view").getBoundingClientRect(), o = document.getElementById("overlay").getBoundingClientRect(), s = document.getElementById("view").getBoundingClientRect(); return { w: Math.round(v.width), h: Math.round(v.height), same: [v.left, v.top, v.width, v.height].map(Math.round).join() === [o.left, o.top, o.width, o.height].map(Math.round).join(), over: document.documentElement.scrollWidth, shootBottom: Math.round(s.bottom), vh: innerHeight }; })()`);
+  check("C1 縦持ちのスマホ(390 × 844)に縦長の映像: 高さは画面の 68% 以内で、縦横比 9:16。ガイドの絵と一致。はみ出さない。映像の下端は、最初の画面の中", p.h <= p.vh * 0.68 + 1 && Math.abs(p.w / p.h - 9 / 16) < 0.02 && p.same && p.over <= 390 && p.shootBottom < p.vh, JSON.stringify(p));
   await shoot("0");
   const pr = (await st()).result;
   check("C2 縦長の写真でも、線が取れて、くぼみ 11.1% ± 2.5", pr.ok && Math.abs(pr.metrics.depthPct - 11.1) < 2.5, JSON.stringify(pr.metrics && [pr.metrics.depthPct, pr.found]));
@@ -301,18 +291,18 @@ try {
   const watch = () => ev(`(() => { window.__t = { ok: 0, shot: 0, shots: 0 }; let prev = ""; clearInterval(window.__w); window.__w = setInterval(() => { const n = window.__neck(); if (n.profile?.ok && !window.__t.ok) window.__t.ok = performance.now(); if (n.phase === "result" && prev !== "result") { window.__t.shot = performance.now(); window.__t.shots++; } prev = n.phase; }, 20); return true; })()`);
   await load("?gum=neck&seg=fake&nose=1&face=0.1&auto=default");
   await ready(false); await judged(`true`, "準備(自動撮影)"); await sleep(1500);
-  check("E1 はじめは「自動で撮る」にチェックが付いている。OK でない間は、撮らない", (await ev(`document.getElementById("auto").checked`)) && (await st()).phase === "live");
+  check("E1 OK でない間は、撮らない", (await st()).phase === "live");
   // 開いてから一度も画面をさわっていない間は、OK が続いても、自動撮影を始めない(声と音が出せないため)
   await ev(`window.__said.length = 0; window.__played.length = 0; window.__turn = null; true`);
   await sleep(2600);
   check("E0 画面を一度もさわっていない間は、OK が続いても、撮らず、声も出さず、「はじめる」を押すよう案内する", (await st()).phase === "live" && (await ev(`window.__neck().profile.ok`)) && (await ev(`window.__played.length + window.__said.length`)) === 0 && /最初に、画面の中の「はじめる」を押してください/.test(await text("#guide")), (await text("#guide")) + JSON.stringify(await ev(`window.__played`)));
   await ev(`window.__turn = 0.1; true`);
   await sleep(1500);   // OK でない判定が続いて、数え始めが消えるまで待つ
-  check("E0b 最初は、大きな「はじめる」ボタンが見えて、「撮影する」はグレー(押せない)", await ev(`document.getElementById("shoot").disabled`) && (await ev(`window.__neck().tapped`)) === false && !(await hidden("start")) && (await text("#start")) === "はじめる" && (await ev(`(() => { const r = document.getElementById("start").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return r.width >= 150 && r.height >= 50 && r.left >= s.left && r.right <= s.right && r.top >= s.top && r.bottom <= s.bottom && Math.abs((r.left + r.right) / 2 - (s.left + s.right) / 2) < 3; })()`)));
+  check("E0b 最初は、大きな「はじめる」ボタンが見える(「撮影する」ボタンは無い)", (await ev(`window.__neck().tapped`)) === false && !(await hidden("start")) && (await text("#start")) === "はじめる" && !(await ev(`!!document.getElementById("shoot")`)) && (await ev(`(() => { const r = document.getElementById("start").getBoundingClientRect(), s = document.getElementById("stage").getBoundingClientRect(); return r.width >= 150 && r.height >= 50 && r.left >= s.left && r.right <= s.right && r.top >= s.top && r.bottom <= s.bottom && Math.abs((r.left + r.right) / 2 - (s.left + s.right) / 2) < 3; })()`)));
   await click("start");   // 「はじめる」を押した
-  await waitFor(`!document.getElementById("shoot").disabled && window.__neck().buffers === 4`, "さわった後は、押せる・声が読み込まれる", 8000);
+  await waitFor(`window.__neck().buffers === 1`, "「はじめる」の後、声が読み込まれる", 8000);
   await ev(`window.__played.length = 0; window.__said.length = 0; true`);
-  check("E0c 「はじめる」を押すと、ボタンが消え、声(4つ)を読み込んで、「撮影する」が押せる", !(await ev(`document.getElementById("shoot").disabled`)) && (await hidden("start")));
+  check("E0c 「はじめる」を押すと、ボタンが消え、声を読み込む", (await hidden("start")) && (await ev(`window.__neck().voiceSettled`)));
   await sleep(300);
   await watch();
   await ev(`window.__turn = null; true`);   // 横を向いた(OK になる)
@@ -364,18 +354,6 @@ try {
   await sleep(600);
   await ev(`window.__said.length = 0; window.__played.length = 0; window.__paused.length = 0; true`);
   await ev(`window.__said.length = 0; window.__played.length = 0; window.__paused.length = 0; true`);
-  await set("timer", "3"); await click("shoot");
-  await watch(); const tStart = Date.now();
-  await ev(`window.__turn = null; true`);
-  await waitFor(`window.__neck().phase === "result"`, "タイマーで撮れる", 8000);
-  check("E6 タイマーで撮っている間は、OK が続いても先に撮らず、タイマーの時刻に撮る", Date.now() - tStart >= 2500, String(Date.now() - tStart));
-  const v6 = await ev(`window.__played.filter((x) => !x.muted)`);
-  check("E11 タイマー(3秒)でも、残り 3・2・1 秒の録音の声が「3」「2」「1」の順に、約 1秒ごとに鳴る", v6.map((x) => x.src.replace(".mp3", "")).join("|") === "3|2|1" && v6.slice(1).every((x, i) => x.t - v6[i].t >= 800 && x.t - v6[i].t < 1300), JSON.stringify(v6.map((x) => x.src + "@" + Math.round(x.t - v6[0].t))));
-  await load("?gum=neck&seg=fake&nose=1&auto=default");
-  await ready();
-  await ev(`document.getElementById("auto").click(); true`);
-  await judged(`window.__neck().profile.ok`, "OK(自動を切る)"); await sleep(2000);
-  check("E7 チェックを外すと、OK が続いても撮らない", (await st()).phase === "live" && !(await ev(`document.getElementById("auto").checked`)));
   await load("?gum=neck&seg=fake&front=1&auto=default");
   await ready(); await judged(`true`, "正面(自動)"); await sleep(2500);
   check("E8 正面の絵では、自動で撮らない", (await st()).phase === "live");
@@ -386,10 +364,10 @@ try {
   check("V1 画面に触れた瞬間(pointerdown)では、声の準備はしない", (await ev(`window.__said.length + window.__played.length`)) === 0);
   await ev(`document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); true`);
   const unlock = await ev(`({ said: window.__said, played: window.__played })`);
-  check("V2 指を離した時(click)に、4つの録音の声を、音を消して一度だけ再生して準備し、読み上げも無音で準備する", unlock.played.length === 4 && unlock.played.every((x) => x.muted) && unlock.played.map((x) => x.src).sort().join() === "1.mp3,2.mp3,3.mp3,ready.mp3" && unlock.said.length === 1 && unlock.said[0].volume === 0, JSON.stringify(unlock));
+  check("V2 指を離した時(click)に、録音の声を、音を消して一度だけ再生して準備し、読み上げも無音で準備する", unlock.played.length === 1 && unlock.played.every((x) => x.muted) && unlock.played[0].src === "ready.mp3" && unlock.said.length === 1 && unlock.said[0].volume === 0, JSON.stringify(unlock));
   await ev(`document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); document.body.dispatchEvent(new Event("touchend", { bubbles: true })); true`);
-  check("V3 2回目以降は、準備をやり直さない", (await ev(`window.__said.length + window.__played.length`)) === 5);
-  await waitFor(`window.__neck().buffers === 4`, "声の読み込み", 8000);
+  check("V3 2回目以降は、準備をやり直さない", (await ev(`window.__said.length + window.__played.length`)) === 2);
+  await waitFor(`window.__neck().buffers === 1`, "声の読み込み", 8000);
   await ev(`window.__said.length = 0; window.__played.length = 0; document.getElementById("voiceTest").click(); true`);
   await waitFor(`/録音の声: 再生が始まりました/.test(document.getElementById("voiceInfo").textContent)`, "声のテスト(録音の声の始まり)", 8000);
   await waitFor(`/読み上げに [0-9.]+ 秒かかりました/.test(document.getElementById("voiceInfo").textContent)`, "声のテスト(終わり)", 15000);
@@ -405,7 +383,7 @@ try {
 
   await load("?gum=deny&seg=fake");
   await waitFor(`/許可されていません/.test(document.getElementById("status").textContent)`, "許可なしの文");
-  check("C3 カメラが許可されない時は、理由が出て、撮影できない", await ev(`document.getElementById("shoot").disabled`));
+  check("C3 カメラが許可されない時は、理由が出る(自動撮影も始まらない)", /許可されていません/.test(await text("#guide")) && (await st()).phase === "live");
   check("C4 外部への通信がない", [...hosts].every((h) => h === "127.0.0.1:" + HTTP_PORT), [...hosts].join(" "));
   check("C5 画面のエラーがない", pageErrors.length === 0, pageErrors.join(" | "));
 } catch (e) {
